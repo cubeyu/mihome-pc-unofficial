@@ -690,7 +690,6 @@ input[type=range] { width: 170px; accent-color: var(--accent); }
 [data-theme="light"] .rk-rocker:hover { background: #f2f3f6; }
 .rk-mute { border-left: 1px solid rgba(255, 255, 255, .1); border-right: 1px solid rgba(255, 255, 255, .1); }
 [data-theme="light"] .rk-mute { border-color: rgba(16, 24, 40, .08); }
-.rk-mute.on { color: var(--accent); }
 
 /* 故障码对照：来源是设备插件包的官方文案 */
 .fault-card { padding: 0 18px; }
@@ -1134,4 +1133,3 @@ body[data-theme], [data-theme="light"] .ghost.danger { background: transparent; 
 .param-label { font-size: 12px; color: var(--text-dim); }
 .param-input { width: 76px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line);
   background: var(--surface); color: inherit; font-size: 13px; }
-

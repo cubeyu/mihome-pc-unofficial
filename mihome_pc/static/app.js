@@ -2150,14 +2150,24 @@
       muteControl = findControl(view, volumeProps.mute);
       if (muteControl) {
         var muted = stateValue(view, muteControl);
-        var mute = el("button", "rk rk-rocker rk-mute" + (muted ? " on" : ""));
-        mute.appendChild(icon(muted ? "mute" : "volume", 18));
-        mute.title = muted ? "\u53d6\u6d88\u9759\u97f3" : "\u9759\u97f3";
-        mute.setAttribute("aria-label", mute.title);
+        var mute = el("button", "rk rk-rocker rk-mute");
+        var paintMute = function (next) {
+          var on = !!next;
+          if (mute.getAttribute("data-muted") === (on ? "1" : "0")) { return; }
+          mute.setAttribute("data-muted", on ? "1" : "0");
+          mute.classList.toggle("on", on);
+          mute.title = on ? "\u53d6\u6d88\u9759\u97f3" : "\u9759\u97f3";
+          mute.setAttribute("aria-label", mute.title);
+          mute.setAttribute("aria-pressed", on ? "true" : "false");
+          mute.innerHTML = "";
+          mute.appendChild(icon(on ? "mute" : "volume", 18));
+        };
+        paintMute(muted);
         mute.addEventListener("click", function () {
           // 读当下状态再取反：闭包里的 muted 可能是上一轮轮询的旧值
           sendSet(muteControl, !stateValue(view, muteControl), view);
         });
+        state.rowUpdaters[muteControl.address] = paintMute;
         rocker.appendChild(mute);
       }
     }
@@ -2173,10 +2183,16 @@
         var level = stateValue(view, volumeControl);
         var readout = el("div", "rocker-readout");
         readout.appendChild(el("span", null, "\u97f3\u91cf"));
-        readout.appendChild(el("b", null, level === null || level === undefined
-          ? "\u2014"
-          : String(level) + (volumeControl.unit_label || "")));
+        var readoutValue = el("b", null, "");
+        var paintVolume = function (next) {
+          readoutValue.textContent = next === null || next === undefined
+            ? "\u2014"
+            : String(next) + (volumeControl.unit_label || "");
+        };
+        paintVolume(level);
+        readout.appendChild(readoutValue);
         readout.title = "\u8bbe\u5907\u4e0a\u62a5\u7684\u5f53\u524d\u97f3\u91cf";
+        state.rowUpdaters[volumeControl.address] = paintVolume;
         body.appendChild(readout);
       }
     }
@@ -2195,8 +2211,20 @@
       if (inputControl) {
         var footer = el("div", "remote-input");
         footer.appendChild(icon("input", 16));
-        footer.appendChild(buildWidget(inputControl,
-          stateValue(view, inputControl), !inputControl.writable, view));
+        var inputWidget = buildWidget(inputControl,
+          stateValue(view, inputControl), !inputControl.writable, view);
+        footer.appendChild(inputWidget);
+        state.rowUpdaters[inputControl.address] = function (next) {
+          if (state.interacting || !inputWidget) { return; }
+          if (inputWidget.tagName !== "SELECT") { return; }
+          var wanted = next === null || next === undefined ? "" : String(next);
+          for (var i = 0; i < inputWidget.options.length; i += 1) {
+            if (inputWidget.options[i].value === wanted) {
+              if (inputWidget.value !== wanted) { inputWidget.value = wanted; }
+              return;
+            }
+          }
+        };
         body.appendChild(footer);
       }
     }

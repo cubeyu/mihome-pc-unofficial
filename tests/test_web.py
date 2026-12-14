@@ -846,6 +846,7 @@ class StubCloudClient:
     def __init__(self, values):
         self.values = values
         self.calls = []
+        self.actions = []
 
     def props(self, items, datasource=1):
         self.calls.append(list(items))
@@ -853,6 +854,10 @@ class StubCloudClient:
                  "value": self.values[(siid, piid)], "code": 0,
                  "updateTime": 1795153827}
                 for did, siid, piid in items]
+
+    def call_action(self, did, siid, aiid, args):
+        self.actions.append((did, siid, aiid, list(args)))
+        return {"code": 0}
 
 
 class TestCloudStateRefresh(unittest.TestCase):
@@ -891,6 +896,12 @@ class TestCloudStateRefresh(unittest.TestCase):
         seen = self.provider.state_seen("mitv.1")
         self.assertEqual(seen.get("4.1"), 1795153827)
         self.assertEqual(set(seen), {"2.1", "4.1", "4.2"})
+
+    def test_remote_volume_key_reaches_the_cloud(self):
+        result = self.provider.run_action("mitv.1", 7, 12)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.client.actions,
+                         [("mitv.1", 7, 12, [])])
 
 
 if __name__ == "__main__":

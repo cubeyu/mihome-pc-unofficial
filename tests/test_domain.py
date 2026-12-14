@@ -513,6 +513,17 @@ class TestRemotePanelOwnership(unittest.TestCase):
         self.assertNotIn("post", names)
         self.assertEqual([c.name for c in self.view.controls if c.siid == 5], [])
 
+    def test_remote_keys_remain_executable(self):
+        # the panel hides these actions from the generic list, but the remote
+        # buttons still have to reach the cloud (regression: /api/action said
+        # "device has no such action 7.12" for volume up/down).
+        names = [action.name for action in self.view.actions]
+        self.assertNotIn("press-volume-up", names)
+        found = self.view.find_action(7, 12)
+        self.assertIsNotNone(found)
+        self.assertEqual(found.name, "press-volume-up")
+        self.assertIsNone(self.view.find_action(5, 1))
+
 
 if __name__ == "__main__":
     unittest.main()

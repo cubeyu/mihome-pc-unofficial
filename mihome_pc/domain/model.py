@@ -523,6 +523,30 @@ class DeviceView:
                 return candidate
         return None
 
+    def find_action(self, siid, aiid):
+        """Action by address, including keys owned by the remote panel.
+
+        ``self.actions`` intentionally drops REMOTE_ROLES entries so they do
+        not repeat as generic rows, but the remote panel still has to execute
+        them.  Resolve those from the spec on demand.
+        """
+        for candidate in self.actions:
+            if candidate.siid == siid and candidate.aiid == aiid:
+                return candidate
+        roles = (self.remote or {}).get("roles") or {}
+        if not any(ref.get("siid") == siid and ref.get("aiid") == aiid
+                   for ref in roles.values()):
+            return None
+        if self.spec is None:
+            return None
+        for service in self.spec.services:
+            if service.siid != siid:
+                continue
+            for action in service.actions:
+                if action.aiid == aiid:
+                    return ActionControl(action, service)
+        return None
+
     def to_dict(self):
         return {
             "did": self.did, "model": self.model,

@@ -1887,12 +1887,7 @@ class CloudProvider(Provider):
         if view is None:
             self.view(did)
             view = self._views.get(did)
-        control = None
-        if view is not None:
-            for action in view.actions:
-                if action.siid == siid and action.aiid == aiid:
-                    control = action
-                    break
+        control = view.find_action(siid, aiid) if view is not None else None
         if control is None:
             return {"ok": False, "code": -1, "args": [],
                     "message": "\u8bbe\u5907\u6ca1\u6709\u8fd9\u4e2a\u52a8\u4f5c %d.%d"
