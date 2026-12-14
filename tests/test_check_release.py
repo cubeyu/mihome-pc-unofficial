@@ -21,10 +21,14 @@ class TestParsers(unittest.TestCase):
         text = "> \u5f53\u524d\u7248\u672c **9.9.9**\u3002\u53d8\u66f4\u660e\u7ec6\u89c1"
         self.assertEqual(check_release.readme_version(text), "9.9.9")
         self.assertEqual(check_release.readme_version("nothing"), "")
+        self.assertEqual(check_release.readme_version(
+            "> \u5f53\u524d\u7248\u672c **0.8.0-rc.1**\u3002"), "0.8.0-rc.1")
 
     def test_changelog_takes_the_top_entry(self):
         text = "# log\n\n## 1.0.0 - x\n\n## 0.9.0 - y\n"
         self.assertEqual(check_release.changelog_version(text), "1.0.0")
+        self.assertEqual(check_release.changelog_version(
+            "## 0.8.0-rc.1 - x\n"), "0.8.0-rc.1")
 
     def test_hashes_are_extracted(self):
         text = "| a | 1 KB | `%s` |" % ("a" * 64)

@@ -14,8 +14,9 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 _VERSION_LINE = re.compile(r'^VERSION\s*=\s*"([^"]+)"', re.M)
-_README_LINE = re.compile(r"\u5f53\u524d\u7248\u672c\s*\*\*([0-9.]+)\*\*")
-_CHANGELOG_HEAD = re.compile(r"^##\s+([0-9]+\.[0-9]+\.[0-9]+)", re.M)
+_README_LINE = re.compile(r"\u5f53\u524d\u7248\u672c\s*\*\*([0-9][0-9A-Za-z.-]*)\*\*")
+_CHANGELOG_HEAD = re.compile(
+    r"^##\s+([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?)", re.M)
 
 ARTIFACTS = (
     "pc-controller-%s-portable-win64.zip",
