@@ -2351,33 +2351,10 @@
     if (kind === "number") {
       row.className += " quick-row-inline";
       row.appendChild(label);
-      var range = control.range || [0, 100, 1];
-      var step = Number(range[2] || 1);
-      var current = value === null || value === undefined ? null : Number(value);
-      if (current !== null && !isFinite(current)) { current = null; }
-      var box = el("div", "quick-stepper");
-      var minus = el("button", "quick-step", "\u2212");
-      var shown = el("span", "quick-value",
-        current === null ? "\u2014" : describeValue(control, current));
-      var plus = el("button", "quick-step", "\uff0b");
-      minus.type = "button";
-      plus.type = "button";
-      minus.disabled = locked || current === null || current <= Number(range[0]);
-      plus.disabled = locked || current === null || current >= Number(range[1]);
-      minus.addEventListener("click", function (event) {
-        event.stopPropagation();
-        var next = Math.max(Number(range[0]), current - step);
-        quickSend(device, control, Math.round(next * 100) / 100);
-      });
-      plus.addEventListener("click", function (event) {
-        event.stopPropagation();
-        var next = Math.min(Number(range[1]), current + step);
-        quickSend(device, control, Math.round(next * 100) / 100);
-      });
-      box.appendChild(minus);
-      box.appendChild(shown);
-      box.appendChild(plus);
-      row.appendChild(box);
+      var precision = buildPrecisionEditor(control, value, locked, function (raw) {
+        quickSend(device, control, raw);
+      }, true);
+      row.appendChild(precision.node);
       return row;
     }
 
@@ -2394,13 +2371,11 @@
       input.value = String(value === null || value === undefined ? srange[0] : value);
       input.disabled = locked;
       input.className = "quick-slider";
-      var text = el("span", "quick-value");
-      function sliderText(raw) {
-        return scaledText(control, Number(raw)) || describeValue(control, Number(raw));
-      }
-      text.textContent = sliderText(input.value);
+      var precision = buildPrecisionEditor(control, value, locked, function (raw) {
+        quickSend(device, control, raw);
+      }, false);
       input.addEventListener("input", function () {
-        text.textContent = sliderText(input.value);
+        precision.setRaw(Number(input.value));
       });
       input.addEventListener("click", function (event) { event.stopPropagation(); });
       input.addEventListener("pointerdown", function (event) { event.stopPropagation(); });
@@ -2408,7 +2383,7 @@
         quickSend(device, control, Number(input.value));
       });
       wrap.appendChild(input);
-      wrap.appendChild(text);
+      wrap.appendChild(precision.node);
       row.appendChild(wrap);
       return row;
     }
@@ -3349,6 +3324,171 @@
     return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m;
   }
 
+  // 滑条的显示值与协议原始值可能不同（例如 Yeelight 亮度 1..65535 显示 0..100%）。
+  // 这里统一给出「输入框显示什么、发送什么」，供详情页和快捷卡片共用。
+  function precisionSpec(control) {
+    var range = control.range || [0, 100, 1];
+    if (control.time_of_day) {
+      return {
+        time: true, min: 0, max: 86399, step: 60, unit: "",
+        fromRaw: function (raw) {
+          if (raw === null || raw === undefined) { return null; }
+          return timeOfDayText(Number(raw));
+        },
+        toRaw: function (display) {
+          var parts = String(display || "").split(":");
+          if (parts.length < 2) { return null; }
+          var hours = Number(parts[0]);
+          var minutes = Number(parts[1]);
+          if (!isFinite(hours) || !isFinite(minutes)) { return null; }
+          return Math.max(0, Math.min(86399,
+            Math.round(hours) * 3600 + Math.round(minutes) * 60));
+        },
+      };
+    }
+    var scale = control.scale;
+    if (scale && scale.type === "percent") {
+      var span = (Number(scale.max) - Number(scale.min)) || 1;
+      return {
+        time: false, min: 0, max: 100, step: 1, unit: "%",
+        fromRaw: function (raw) {
+          if (raw === null || raw === undefined) { return null; }
+          var pct = Math.round(((Number(raw) - scale.min) / span) * 100);
+          if (!isFinite(pct)) { return null; }
+          return Math.max(0, Math.min(100, pct));
+        },
+        toRaw: function (display) {
+          var pct = Number(display);
+          if (!isFinite(pct)) { return null; }
+          pct = Math.max(0, Math.min(100, pct));
+          return Math.max(scale.min, Math.min(scale.max,
+            Math.round(scale.min + (pct / 100) * span)));
+        },
+      };
+    }
+    return {
+      time: false, min: Number(range[0]), max: Number(range[1]),
+      step: Number(range[2] || 1), unit: unitText(control).trim(),
+      fromRaw: function (raw) {
+        if (raw === null || raw === undefined) { return null; }
+        var value = Number(raw);
+        return isFinite(value) ? value : null;
+      },
+      toRaw: function (display) {
+        var value = Number(display);
+        return isFinite(value) ? value : null;
+      },
+    };
+  }
+
+  function normalizeDisplay(spec, display) {
+    var value = Number(display);
+    if (!isFinite(value)) { return null; }
+    value = Math.max(spec.min, Math.min(spec.max, value));
+    if (spec.step > 0) {
+      value = spec.min + Math.round((value - spec.min) / spec.step) * spec.step;
+    }
+    return Math.round(value * 1000000) / 1000000;
+  }
+
+  function buildPrecisionEditor(control, value, locked, commit, withSteps) {
+    var spec = precisionSpec(control);
+    var box = el("div", "precision-editor");
+    // 快捷卡片整张卡可点开详情；输入框和步进按钮不能把点击冒泡上去。
+    box.addEventListener("click", function (event) { event.stopPropagation(); });
+    box.addEventListener("pointerdown", function (event) { event.stopPropagation(); });
+    var input = document.createElement("input");
+    input.className = "precision-input";
+    input.disabled = locked;
+    input.title = "\u53ef\u76f4\u63a5\u8f93\u5165\u7cbe\u786e\u6570\u503c\u5fae\u8c03";
+    if (spec.time) {
+      input.type = "time";
+      input.step = "60";
+      input.className += " precision-time";
+    } else {
+      input.type = "number";
+      input.min = String(spec.min);
+      input.max = String(spec.max);
+      input.step = String(spec.step || 1);
+    }
+
+    function setRaw(raw) {
+      var display = spec.fromRaw(raw);
+      input.value = display === null ? "" : String(display);
+    }
+    setRaw(value);
+
+    function commitDisplay(display) {
+      if (spec.time) {
+        var rawTime = spec.toRaw(display);
+        if (rawTime === null) { setRaw(value); return; }
+        setRaw(rawTime);
+        commit(rawTime);
+        return;
+      }
+      var normalized = normalizeDisplay(spec, display);
+      if (normalized === null) { setRaw(value); return; }
+      var raw = spec.toRaw(normalized);
+      if (raw === null || !isFinite(raw)) { setRaw(value); return; }
+      input.value = String(normalized);
+      commit(raw);
+    }
+    input.addEventListener("change", function () {
+      if (!locked) { commitDisplay(input.value); }
+    });
+
+    var minus = null;
+    var plus = null;
+    function stepBy(direction) {
+      if (locked) { return; }
+      if (spec.time) {
+        var raw = spec.toRaw(input.value);
+        if (raw === null) { raw = 0; }
+        raw = Math.max(0, Math.min(86399, raw + 60 * direction));
+        setRaw(raw);
+        commit(raw);
+        return;
+      }
+      var base = Number(input.value);
+      if (input.value === "" || !isFinite(base)) {
+        base = spec.fromRaw(value);
+      }
+      if (base === null || !isFinite(base)) { base = spec.min; }
+      var next = normalizeDisplay(spec, base + spec.step * direction);
+      if (next === null) { return; }
+      var rawValue = spec.toRaw(next);
+      if (rawValue === null || !isFinite(rawValue)) { return; }
+      input.value = String(next);
+      commit(rawValue);
+    }
+
+    if (withSteps) {
+      minus = el("button", "quick-step", "\u2212");
+      plus = el("button", "quick-step", "\uff0b");
+      minus.type = "button";
+      plus.type = "button";
+      minus.disabled = locked;
+      plus.disabled = locked;
+      minus.title = "\u51cf\u5c0f\u4e00\u6b65";
+      plus.title = "\u589e\u5927\u4e00\u6b65";
+      minus.addEventListener("click", function (event) {
+        event.stopPropagation();
+        stepBy(-1);
+      });
+      plus.addEventListener("click", function (event) {
+        event.stopPropagation();
+        stepBy(1);
+      });
+      box.appendChild(minus);
+    }
+    box.appendChild(input);
+    if (spec.unit) {
+      box.appendChild(el("span", "precision-unit", spec.unit));
+    }
+    if (withSteps) { box.appendChild(plus); }
+    return { node: box, setRaw: setRaw };
+  }
+
   function boolText(value) {
     if (value === true) { return "是"; }
     if (value === false) { return "否"; }
@@ -3456,17 +3596,17 @@
       input.step = String(range[2] || 1);
       input.value = String(value === null || value === undefined ? range[0] : value);
       input.disabled = locked;
-      var format = function (raw) {
-        if (control.time_of_day) { return timeOfDayText(Number(raw)); }
-        return scaledText(control, Number(raw)) || (raw + unitText(control));
-      };
-      var label = el("span", "value", format(input.value));
-      input.addEventListener("input", function () { label.textContent = format(input.value); });
+      var precision = buildPrecisionEditor(control, value, locked, function (raw) {
+        sendSet(control, raw, view);
+      }, true);
+      input.addEventListener("input", function () {
+        precision.setRaw(Number(input.value));
+      });
       input.addEventListener("change", function () {
         sendSet(control, Number(input.value), view);
       });
       wrap.appendChild(input);
-      wrap.appendChild(label);
+      wrap.appendChild(precision.node);
       return wrap;
     }
 

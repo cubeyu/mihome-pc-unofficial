@@ -363,6 +363,15 @@ html, body { overflow-x: clip; }
 }
 .quick-slider-wrap { display: flex; align-items: center; gap: 8px; }
 .quick-slider { flex: 1; min-width: 0; accent-color: var(--accent); }
+.precision-editor { display: flex; align-items: center; gap: 6px; flex: none; }
+.precision-input {
+  width: 86px; padding: 5px 8px; text-align: right;
+  font-variant-numeric: tabular-nums; font-size: 13.5px;
+}
+.precision-time { width: 96px; }
+.precision-unit { color: var(--text-dim); font-size: 12px; min-width: 12px; }
+.quick-slider-wrap .precision-input,
+.quick-row .precision-input { width: 78px; }
 .quick-select {
   min-width: 0; max-width: 58%; height: 30px; border: 1px solid var(--line);
   border-radius: 8px; background: var(--card); color: var(--text);
@@ -485,14 +494,17 @@ html, body { overflow-x: clip; }
 .chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .chip:disabled { opacity: .5; cursor: not-allowed; }
 
-select, input[type=number], input[type=text] {
+select, input[type=number], input[type=text], input[type=time] {
   font: inherit; padding: 6px 10px; border-radius: 9px;
   border: 1px solid var(--line); background: var(--card); color: var(--text);
   max-width: min(200px, 100%);
   transition: border-color .15s ease, box-shadow .15s ease;
   min-width: 0;
 }
-.slider-wrap { display: flex; align-items: center; gap: 10px; }
+.slider-wrap {
+  display: flex; align-items: center; justify-content: flex-end;
+  gap: 10px; flex-wrap: wrap;
+}
 /* 自绘下拉：去掉系统三角，图标随主题色 */
 select {
   -webkit-appearance: none;
@@ -510,7 +522,7 @@ select {
 select:hover { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255,103,0,.08); }
 select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255,103,0,.16); }
 select:disabled { opacity: .55; cursor: not-allowed; }
-input[type=number]:focus, input[type=text]:focus {
+input[type=number]:focus, input[type=text]:focus, input[type=time]:focus {
   outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255,103,0,.16);
 }
 input[type=range] { width: 170px; accent-color: var(--accent); }
