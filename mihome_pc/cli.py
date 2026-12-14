@@ -18,6 +18,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 
 from .xiaomi import auth, cloud, spec as spec_mod
@@ -126,10 +127,26 @@ def _session_from_credentials(credentials):
 
 
 def _load_session():
-    credentials = auth.load_credentials(credentials_path())
+    path = credentials_path()
+    credentials = auth.load_credentials(path)
     if credentials is None:
         raise SystemExit("not logged in; run: python -m mihome_pc login")
-    return credentials, cloud.CloudClient(_session_from_credentials(credentials))
+    session = _session_from_credentials(credentials)
+    state = {"credentials": credentials}
+    lock = threading.Lock()
+
+    def refresh():
+        with lock:
+            fresh = auth.refresh_service_token(state["credentials"])
+            state["credentials"] = fresh
+            session.service_token = fresh.service_token
+            if fresh.ssecurity:
+                session.ssecurity = fresh.ssecurity
+            auth.save_credentials(fresh, path)
+            return fresh
+
+    client = cloud.CloudClient(session, token_refresher=refresh)
+    return state["credentials"], client
 
 
 # --------------------------------------------------------------------------

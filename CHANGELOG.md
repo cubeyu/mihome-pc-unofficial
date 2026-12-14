@@ -5,6 +5,38 @@
 
 ---
 
+## 0.7.43 — 2026-12-15
+
+修复 serviceToken 过期后设备列表被误显示为空。米家网关在 serviceToken 过期时返回 HTTP 426
+和 `{"code": 0, "message": "SERVICETOKEN_EXPIRED"}`；旧代码把 `code == 0` 当成功，返回的
+错误对象被当作正常数据解析，房间与设备列表都为空，界面却仍显示「已登录 / 0 台设备」。
+
+### 1. 过期响应不再被当成成功
+
+* `CloudClient.post()` 在通用 code 判断前识别 `SERVICETOKEN_EXPIRED`（及 HTTP 426）。
+  没有刷新器时抛 `AuthError`，Web API 返回 401，不再静默返回空列表。
+* 有刷新器时只续期一次并重试原请求；并发请求共享同一把锁，只有第一个 426 会触发续期。
+  续期失败或无刷新器时最多重试一次，避免循环。
+
+### 2. 自动用 passToken 续期并落盘
+
+* `CloudProvider` 注入刷新回调：调用 `auth.refresh_service_token()` 后更新内存 session，
+  原子写回 `credentials.json`；下一条 API 请求通过既有文件 watcher 切到新凭据。
+* 如果凭据文件已被另一个进程或扫码登录更新，优先采用文件中的新 token，不覆盖它。
+* CLI 的 `_load_session()` 同样带自动续期，`mihome_pc devices` 等命令无需先手动 `refresh`。
+* `POST` 接口也把 `AuthError` 映射为 401，与 GET 行为一致。
+* 顺带修正 `verify_distribution.py` 仍按旧 `mihome-pc-*` 前缀查找产物，导致发布校验误报缺文件。
+
+### 3. 验证
+
+新增 6 条本地 socket 测试（`tests/test_token_expiry.py`）：HTTP 426 识别、续期后重试、
+无刷新器/续期失败/重复 426 的有限重试，以及 provider 更新 session、写回凭据文件、
+采用已有新凭据。Python 3.8 全量 613 条单测通过（3 条按环境跳过）。
+真机复现：本机已登录界面显示 0 台设备，日志为 `http=426 code=0`；用现有 passToken 刷新后，
+同一进程无需重启即恢复 14 台设备（只读 GET，未改任何设备）。
+
+---
+
 ## 0.7.42 — 2026-11-27
 
 修复扫码登录的 Cookie 合并与换票链路。0.7.41 在请求里手动设置 `Cookie`，会阻止

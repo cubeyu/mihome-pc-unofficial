@@ -20,10 +20,10 @@ from distribution_policy import restricted_members  # noqa: E402
 
 LEGAL_MEMBERS = ("LICENSE.txt", "THIRD_PARTY_NOTICES.md", "LICENSES/MIT.txt")
 ARTIFACTS = (
-    ("mihome-pc-%s-portable-win64.zip", "win64"),
-    ("mihome-pc-%s-portable-win32.zip", "win32"),
-    ("mihome-pc_%s_all.deb", "deb"),
-    ("mihome-pc-%s-linux.tar.gz", "tarball"),
+    ("pc-controller-%s-portable-win64.zip", "win64"),
+    ("pc-controller-%s-portable-win32.zip", "win32"),
+    ("pc-controller_%s_all.deb", "deb"),
+    ("pc-controller-%s-linux.tar.gz", "tarball"),
 )
 
 

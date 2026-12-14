@@ -22,6 +22,7 @@ import json
 import os
 import contextlib
 import ssl
+import threading
 import time
 
 try:
@@ -73,6 +74,22 @@ class CloudError(Exception):
 
 class AuthError(CloudError):
     """The service token was rejected (usually: log in again)."""
+
+
+def service_token_expired(http_status, payload):
+    """Whether a gateway reply means the serviceToken must be renewed.
+
+    The real gateway answers an expired token with HTTP 426 and a *plain*
+    JSON body ``{"code": 0, "message": "SERVICETOKEN_EXPIRED"}``.  Code 0
+    looks like success, so this must be checked before the generic code check
+    or every call silently returns the error object instead of raising.
+    """
+    if not isinstance(payload, dict):
+        return False
+    message = str(payload.get("message") or "").strip().upper()
+    if message == "SERVICETOKEN_EXPIRED":
+        return True
+    return http_status == 426
 
 
 class Session:
@@ -153,7 +170,8 @@ class CloudClient:
     """Signed JSON RPC over the Mi Home gateway."""
 
     def __init__(self, session, base_url=None, timeout=DEFAULT_TIMEOUT,
-                 algorithm=sign.ALGORITHM_RC4, verify_tls=True):
+                 algorithm=sign.ALGORITHM_RC4, verify_tls=True,
+                 token_refresher=None):
         self.session = session
         self.base_url = (base_url or REGION_HOSTS.get(session.region, BASE_CN)).rstrip("/")
         self.timeout = timeout
@@ -162,6 +180,10 @@ class CloudClient:
         if not verify_tls:
             self._ssl = ssl._create_unverified_context()   # noqa: SLF001 - explicit opt-in
         self.last_error = None
+        self.token_refresher = token_refresher
+        # Serialises renewal of the shared serviceToken: the UI fires several
+        # requests at once, so without this every 426 would refresh at once.
+        self._refresh_lock = threading.Lock()
 
     # -- low level -----------------------------------------------------
     def _url(self, path):
@@ -179,9 +201,10 @@ class CloudClient:
             "MIOT-REQUEST-PAGE": "none",
         }
 
-    def post(self, path, data, algorithm=None):
+    def post(self, path, data, algorithm=None, _retried=False):
         """POST a ``data`` JSON payload, return the decoded JSON response."""
         algorithm = algorithm or self.algorithm
+        token_used = self.session.service_token
         url = self._url(path)
         payload = data if isinstance(data, str) else json.dumps(data, separators=(",", ":"))
         params = [("data", payload)]
@@ -236,6 +259,25 @@ class CloudClient:
         else:
             result = sign.decode_response(ctx["session_security"], text, encoding)
 
+        if service_token_expired(http_status, result):
+            if self.token_refresher is not None and not _retried:
+                with self._refresh_lock:
+                    # A concurrent request may already have renewed it while
+                    # this one waited; only the first 426 does the work.
+                    if self.session.service_token == token_used:
+                        try:
+                            self.token_refresher()
+                        except Exception as exc:      # noqa: BLE001 - surface as auth
+                            _log.warning("serviceToken refresh failed on %s: %s",
+                                         path, exc)
+                            raise AuthError(
+                                "serviceToken expired and renewal failed: %s" % exc,
+                                code=http_status, payload=result)
+                _log.info("serviceToken renewed; retrying %s", path)
+                return self.post(path, data, algorithm, _retried=True)
+            _log.warning("call %s http=%s serviceToken expired", path, http_status)
+            raise AuthError("serviceToken expired (SERVICETOKEN_EXPIRED); log in again",
+                            code=http_status, payload=result)
         if isinstance(result, dict) and "error" in result and "code" not in result:
             # e.g. a proxy or a protocol violation from the gateway itself
             _log.warning("call %s http=%s failed after %dms: %s", path, http_status,

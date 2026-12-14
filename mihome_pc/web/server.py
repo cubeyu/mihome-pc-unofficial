@@ -683,9 +683,15 @@ class DemoProvider(Provider):
 class CloudProvider(Provider):
     """Real devices: credentials from disk, specs cached per urn."""
 
-    def __init__(self, credentials, client=None):
+    def __init__(self, credentials, client=None, credentials_path=None,
+                 refresher=None):
         self.credentials = credentials
-        self.client = client or cloud.CloudClient(_session(credentials))
+        self.credentials_path = credentials_path
+        self._refresher = refresher or auth.refresh_service_token
+        self._refresh_lock = threading.Lock()
+        self.client = client or cloud.CloudClient(
+            _session(credentials),
+            token_refresher=self._refresh_service_token)
         self._devices = None
         self._views = {}
         self._states = {}
@@ -703,6 +709,38 @@ class CloudProvider(Provider):
         return {"logged_in": True, "demo": False,
                 "user_id": self.credentials.user_id,
                 "base_url": self.client.base_url}
+
+    def _refresh_service_token(self):
+        """Renew the short-lived serviceToken from the long-lived passToken.
+
+        Called by :class:`CloudClient` when a call answers 426
+        ``SERVICETOKEN_EXPIRED``.  The new token is written back to the
+        credentials file so the handler's watcher and later runs stay in sync.
+        If another process already replaced the file, adopt that copy instead
+        of refreshing our stale one.
+        """
+        with self._refresh_lock:
+            stored = None
+            if self.credentials_path:
+                try:
+                    stored = auth.load_credentials(self.credentials_path)
+                except (OSError, ValueError, AttributeError):
+                    stored = None
+            if (stored is not None and stored.service_token
+                    and stored.service_token != self.credentials.service_token):
+                refreshed = stored
+            else:
+                refreshed = self._refresher(self.credentials)
+                if self.credentials_path:
+                    auth.save_credentials(refreshed, self.credentials_path)
+            self.credentials = refreshed
+            session = getattr(self.client, "session", None)
+            if session is not None:
+                session.service_token = refreshed.service_token
+                if refreshed.ssecurity:
+                    session.ssecurity = refreshed.ssecurity
+            log_line("serviceToken renewed after expiry")
+            return refreshed
 
     def wake_helper(self):
         """Find an online Xiaoai speaker in this account.
@@ -2787,6 +2825,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"error": "not found"}, 404)
         except KeyError as exc:
             self._json({"error": "not found: %s" % exc}, 404)
+        except cloud.AuthError as exc:
+            self._json({"error": str(exc), "auth": True}, 401)
         except Exception as exc:                   # noqa: BLE001
             log_line("POST %s failed: %s: %s" % (path, type(exc).__name__, exc))
             self._json({"error": "%s: %s" % (type(exc).__name__, exc)}, 500)
@@ -3004,7 +3044,7 @@ def make_provider(credentials_path=None):
         return DemoProvider()
     if credentials is None:
         return DemoProvider()
-    return CloudProvider(credentials)
+    return CloudProvider(credentials, credentials_path=credentials_path)
 
 
 def serve(port=0, open_browser=True, credentials_path=None, quiet=True):

@@ -21,6 +21,10 @@ KNOWN_LIMITS = (
 
 # 每个版本在说明顶部写「为什么升级」；没有条目的版本就跳过这段。
 HIGHLIGHTS = {
+    "0.7.43": (
+        "修复 serviceToken 过期后设备列表变空、界面仍显示「已登录」的问题。",
+        "自动用 passToken 续期并重试原请求；凭据文件同步更新，无需手动刷新或重启。",
+    ),
     "0.7.42": (
         "修复扫码登录 Cookie 合并：deviceId/uLocale 不再阻断 CookieJar 中的 passToken、userId 等会话 Cookie。",
         "支持读取 302 中间响应写入 CookieJar 的 serviceToken；旧 location 换取失败时通过 serviceLogin 回退一次。",
