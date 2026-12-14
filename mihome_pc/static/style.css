@@ -39,6 +39,15 @@
 /* hidden 属性必须压过任何 display 规则 */
 [hidden] { display: none !important; }
 
+/* 视图显示时的进场：hidden 切换会自动重新播放 */
+#home-view, #scenes-view, #messages-view, #detail-view {
+  animation: view-enter .2s cubic-bezier(.2, .8, .2, 1);
+}
+@keyframes view-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 html, body {
   margin: 0;
   min-height: 100%;
@@ -262,9 +271,36 @@ html, body { overflow-x: clip; }
 }
 .tile-state { font-size: 13px; color: var(--text-dim); }
 .tile-state.on { color: var(--accent); font-weight: 600; }
+.tile-state.tile-loading { opacity: .55; }
 
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
 .dot.on { background: var(--ok); }
+
+/* 加载骨架：数据回来前先占位，避免首页空白 */
+.skeleton-tile { pointer-events: none; }
+.skeleton-tile .sk-icon { background: var(--bg); }
+.skeleton-tile .tile-title { flex: 1; }
+.sk {
+  position: relative; overflow: hidden;
+  background: var(--line); border-radius: 7px;
+}
+.sk::after {
+  content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent);
+  animation: sk-shimmer 1.2s linear infinite;
+}
+[data-theme="dark"] .sk::after {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .08), transparent);
+}
+.sk-line { height: 10px; margin: 3px 0; }
+.sk-line-title { width: 62%; height: 13px; }
+.sk-line-sub { width: 42%; }
+.sk-line-foot { width: 55%; }
+.sk-icon { width: 44px; height: 44px; flex: none; border-radius: 12px; }
+.skeleton-row { pointer-events: none; }
+.skeleton-row .sk-line-title { width: 34%; }
+.skeleton-row .sk-line-sub { width: 58%; height: 9px; }
+@keyframes sk-shimmer { to { transform: translateX(100%); } }
 
 /* ---------- 详情 ---------- */
 /* 头部吸顶：滚动控件时「返回」一直看得见。top 等于顶栏高度。 */
@@ -424,6 +460,13 @@ input[type=range] { width: 170px; accent-color: var(--accent); }
   background: var(--card); border-radius: 18px; padding: 22px 24px 18px;
   width: min(350px, 92vw); text-align: center; box-shadow: var(--shadow-lift);
 }
+.modal { animation: modal-fade .16s ease-out; }
+.modal-box { animation: modal-pop .2s cubic-bezier(.2, .8, .2, 1); }
+@keyframes modal-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes modal-pop {
+  from { opacity: 0; transform: translateY(8px) scale(.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
 .modal-box h3 { margin: 0 0 4px; font-size: 17px; }
 .qr-wrap {
   margin: 14px auto; width: 220px; height: 220px;
@@ -460,6 +503,10 @@ input[type=range] { width: 170px; accent-color: var(--accent); }
 @keyframes login-loading-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
   .loading-spinner { animation-duration: 2s; }
+  #home-view, #scenes-view, #messages-view, #detail-view,
+  .modal, .modal-box, .sk::after {
+    animation: none;
+  }
 }
 .toast {
   position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%);

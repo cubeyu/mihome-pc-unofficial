@@ -18,6 +18,8 @@
     scenes: null,
     homeStatus: null,
     rowUpdaters: {},
+    tileUpdaters: {},
+    devicesSeq: 0,
     interacting: false
   };
 
@@ -190,14 +192,51 @@
   }
 
   function loadDevices() {
+    var seq = state.devicesSeq + 1;
+    state.devicesSeq = seq;
     return api("/api/devices").then(function (payload) {
+      if (seq !== state.devicesSeq) { return state.devices; }
       state.devices = payload.devices || [];
       state.rooms = payload.rooms || [];
       state.home = payload.home || "";
+      var demo = !!(state.status && state.status.demo);
+      state.devices.forEach(function (device) {
+        // Cards appear as soon as the metadata is in; values arrive through
+        // one batched /api/states request a moment later.
+        device._loading = !demo && !Object.keys(device.state || {}).length;
+      });
       $("home-name").textContent = state.home || "PC";
       renderHome();
       loadHomeStatus();
+      if (!demo) { loadAllStates(seq); }
       return state.devices;
+    });
+  }
+
+  function loadAllStates(seq) {
+    return api("/api/states").then(function (payload) {
+      if (seq !== state.devicesSeq) { return; }
+      var states = (payload && payload.states) || {};
+      state.devices.forEach(function (device) {
+        var entry = states[device.did];
+        if (entry) {
+          device.state = entry.state || {};
+          device.state_seen = entry.state_seen || {};
+          device.last_seen = newestSeenStamp(device);
+        }
+        device._loading = false;
+      });
+      paintHomeTiles();
+    }).catch(function () {
+      if (seq !== state.devicesSeq) { return; }
+      state.devices.forEach(function (device) { device._loading = false; });
+      paintHomeTiles();
+    });
+  }
+
+  function paintHomeTiles() {
+    Object.keys(state.tileUpdaters || {}).forEach(function (did) {
+      try { state.tileUpdaters[did](); } catch (e) { /* 页面已重建 */ }
     });
   }
 
@@ -362,6 +401,7 @@
   }
 
   function renderHome() {
+    state.tileUpdaters = {};
     $("home-view").hidden = false;
     $("detail-view").hidden = true;
     if ($("scenes-view")) { $("scenes-view").hidden = true; }
@@ -412,6 +452,50 @@
     shown.forEach(function (device) {
       grid.appendChild(deviceTile(device));
     });
+  }
+
+  function skeletonTile() {
+    var tile = el("div", "tile skeleton-tile");
+    var head = el("div", "tile-head");
+    head.appendChild(el("div", "tile-icon sk sk-icon"));
+    var titles = el("div", "tile-title");
+    titles.appendChild(el("div", "sk sk-line sk-line-title"));
+    titles.appendChild(el("div", "sk sk-line sk-line-sub"));
+    head.appendChild(titles);
+    tile.appendChild(head);
+    tile.appendChild(el("div", "sk sk-line sk-line-foot"));
+    return tile;
+  }
+
+  function showCardSkeleton(host, count) {
+    if (!host) { return; }
+    host.innerHTML = "";
+    for (var i = 0; i < (count || 6); i += 1) {
+      host.appendChild(skeletonTile());
+    }
+  }
+
+  function showHomeSkeleton() {
+    var grid = $("device-grid");
+    if (!grid) { return; }
+    state.tileUpdaters = {};
+    showCardSkeleton(grid, 8);
+    $("empty-hint").hidden = true;
+    setPage("\u5168\u90e8\u8bbe\u5907", "\u6b63\u5728\u8bfb\u53d6\u8bbe\u5907\u2026");
+  }
+
+  function showMessageSkeleton() {
+    var host = $("message-list");
+    if (!host) { return; }
+    host.innerHTML = "";
+    host.hidden = false;
+    for (var i = 0; i < 5; i += 1) {
+      var row = el("div", "message-row skeleton-row");
+      row.appendChild(el("div", "sk sk-line sk-line-title"));
+      row.appendChild(el("div", "sk sk-line sk-line-sub"));
+      host.appendChild(row);
+    }
+    if ($("message-empty")) { $("message-empty").hidden = true; }
   }
 
   // 空态要说清楚「为什么空」：搜索无结果 / 这个房间没设备 / 账号里就没有设备
@@ -627,7 +711,15 @@
     stopPolling();
     setActiveNav("messages");
     setPage("\u6d88\u606f", "\u6b63\u5728\u8bfb\u53d6\u2026");
+    if (!state.messages) { showMessageSkeleton(); }
     api("/api/messages?refresh=1").then(renderMessages).catch(function (error) {
+      if (!state.messages && $("message-list")) {
+        $("message-list").innerHTML = "";
+        if ($("message-empty")) {
+          $("message-empty").textContent = "\u6d88\u606f\u52a0\u8f7d\u5931\u8d25";
+          $("message-empty").hidden = false;
+        }
+      }
       showFailure("\u6d88\u606f\u52a0\u8f7d\u5931\u8d25\uff1a", error);
     });
   }
@@ -844,10 +936,23 @@
     setActiveNav("scenes");
     setPage("\u573a\u666f", "\u4e00\u952e\u6267\u884c\u5bb6\u91cc\u7684\u624b\u52a8\u573a\u666f");
     if (state.scenes) { renderScenes(state.scenes); }
+    else {
+      showCardSkeleton($("scene-grid"), 6);
+      if ($("scene-empty")) { $("scene-empty").hidden = true; }
+      if ($("scene-note")) { $("scene-note").hidden = true; }
+      if ($("automation-list")) { $("automation-list").hidden = true; }
+    }
     api("/api/scenes").then(function (payload) {
       state.scenes = payload;
       renderScenes(payload);
     }).catch(function (error) {
+      if (!state.scenes && $("scene-grid")) {
+        $("scene-grid").innerHTML = "";
+        if ($("scene-empty")) {
+          $("scene-empty").textContent = "\u573a\u666f\u52a0\u8f7d\u5931\u8d25";
+          $("scene-empty").hidden = false;
+        }
+      }
       showFailure("\u573a\u666f\u52a0\u8f7d\u5931\u8d25\uff1a", error);
     });
   }
@@ -1574,41 +1679,62 @@
     var nameNode = el("div", "tile-name", displayName);
     nameNode.title = displayName;          // 长名字省略时悬停能看全
     titles.appendChild(nameNode);
-    var sub = device.room || device.category || "";
-    if (!device.online) {
-      sub = device.last_seen
-        ? (sub ? sub + " \u00b7 " : "") + "\u6700\u540e\u4e0a\u62a5 " + relativeTime(device.last_seen)
-        : (sub ? sub + " \u00b7 " : "") + "\u672a\u4e0a\u62a5\u8fc7";
-    }
-    var subNode = el("div", "tile-sub", sub);
-    subNode.title = sub;
+    var subNode = el("div", "tile-sub", "");
     titles.appendChild(subNode);
     head.appendChild(titles);
     head.appendChild(favoriteButton(device));
     tile.appendChild(head);
 
     var foot = el("div", "tile-foot");
-    var primary = device.primary || null;
-    var value = primary ? stateValue(device, primary) : null;
+    tile.appendChild(foot);
 
-    if (primary && primary.widget === "switch") {
-      var dot = el("span", "dot" + (device.online ? " on" : ""));
-      foot.appendChild(dot);
-      var sw = el("button", "switch" + (value ? " on" : ""));
-      if (!device.online) { sw.disabled = true; }
-      sw.addEventListener("click", function (event) {
-        event.stopPropagation();
-        quickToggle(device, primary, !value);
-      });
-      foot.appendChild(sw);
-    } else {
-      foot.appendChild(el("span", "tile-state" + (value === true ? " on" : ""),
-        summaryOf(device, primary, value)));
-      if (!primary) {
-        foot.appendChild(el("span", "dot" + (device.online ? " on" : "")));
+    function paintSub() {
+      var sub = device.room || device.category || "";
+      if (device._loading) {
+        sub = "\u6b63\u5728\u8bfb\u53d6\u2026";
+      } else if (!device.online) {
+        sub = device.last_seen
+          ? (sub ? sub + " \u00b7 " : "") + "\u6700\u540e\u4e0a\u62a5 " + relativeTime(device.last_seen)
+          : (sub ? sub + " \u00b7 " : "") + "\u672a\u4e0a\u62a5\u8fc7";
+      }
+      subNode.textContent = sub;
+      subNode.title = sub;
+    }
+
+    function paintFoot() {
+      foot.innerHTML = "";
+      if (device._loading) {
+        foot.appendChild(el("span", "tile-state tile-loading", "\u8bfb\u53d6\u4e2d\u2026"));
+        return;
+      }
+      var primary = device.primary || null;
+      var value = primary ? stateValue(device, primary) : null;
+      if (primary && primary.widget === "switch") {
+        var dot = el("span", "dot" + (device.online ? " on" : ""));
+        foot.appendChild(dot);
+        var sw = el("button", "switch" + (value ? " on" : ""));
+        if (!device.online) { sw.disabled = true; }
+        sw.addEventListener("click", function (event) {
+          event.stopPropagation();
+          quickToggle(device, primary, !value);
+        });
+        foot.appendChild(sw);
+      } else {
+        foot.appendChild(el("span", "tile-state" + (value === true ? " on" : ""),
+          summaryOf(device, primary, value)));
+        if (!primary) {
+          foot.appendChild(el("span", "dot" + (device.online ? " on" : "")));
+        }
       }
     }
-    tile.appendChild(foot);
+
+    function paintTile() {
+      paintSub();
+      paintFoot();
+    }
+
+    state.tileUpdaters[device.did] = paintTile;
+    paintTile();
 
     tile.addEventListener("click", function () { openDevice(device.did); });
     return tile;
@@ -1677,6 +1803,17 @@
     }
     if (newest === null) { return null; }
     return Math.max(0, Math.round(Date.now() / 1000 - newest));
+  }
+
+  function newestSeenStamp(device) {
+    var seen = device.state_seen || {};
+    var newest = 0;
+    for (var key in seen) {
+      if (!Object.prototype.hasOwnProperty.call(seen, key)) { continue; }
+      var stamp = Number(seen[key]);
+      if (stamp > newest) { newest = stamp; }
+    }
+    return newest;
   }
 
   function agoText(seconds) {
@@ -2840,6 +2977,8 @@
   function boot() {
     stopPolling();
     state.current = null;
+    state.devicesSeq += 1;
+    showHomeSkeleton();
     var devicesError = null;
     // 分开兜底：/api/status 成功但设备列表失败（云端慢、被墙、token 过期）
     // 时，页面仍要完成启动 —— 否则连深链接和账号面板都打不开。

@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 try:
@@ -136,6 +137,11 @@ class TestRefresh(WebTestCase):
         self.assertEqual(
             self.fixture.status_of("/api/refresh", "POST", {"did": "nope"}),
             404)
+
+    def test_states_endpoint_returns_a_mapping(self):
+        payload = self.fixture.get("/api/states")
+        self.assertIn("states", payload)
+        self.assertIsInstance(payload["states"], dict)
 
 
 class TestDemoEmptyMode(unittest.TestCase):
@@ -903,6 +909,62 @@ class TestCloudStateRefresh(unittest.TestCase):
         self.assertEqual(self.client.actions,
                          [("mitv.1", 7, 12, [])])
 
+
+class BatchStubClient:
+    """Cloud client stub that records batched prop/get requests."""
+
+    base_url = "https://stub.invalid"
+
+    def __init__(self):
+        self.calls = []
+
+    def props(self, items, datasource=1):
+        self.calls.append(list(items))
+        return [{"did": did, "siid": siid, "piid": piid, "code": 0,
+                 "value": siid * 100 + piid, "updateTime": 100 + index}
+                for index, (did, siid, piid) in enumerate(items)]
+
+
+class TestCloudBatchStates(unittest.TestCase):
+    """The home grid must not wait for one cloud round trip per device."""
+
+    def setUp(self):
+        with open(os.path.join(FIXTURES, "television_fsv1.json"), encoding="utf-8") as handle:
+            parsed = spec_mod.parse_spec(json.load(handle))
+        self.client = BatchStubClient()
+        self.provider = web_server.CloudProvider(None, client=self.client)
+        self.provider._views = {
+            did: device_model.DeviceView(did, "xiaomi.tv.fsv1", "电视", True, parsed)
+            for did in ("tv1", "tv2")
+        }
+        self.provider._devices = [
+            {"did": did, "model": "xiaomi.tv.fsv1", "isOnline": True}
+            for did in ("tv1", "tv2")
+        ]
+        self.provider._devices_at = time.time()
+        self.provider._rooms = {"home": "home", "rooms": []}
+        self.provider._rooms_at = time.time()
+        self.provider._room_of = {}
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.original = web_server._data_dir
+        web_server._data_dir = lambda: self.folder.name
+        self.addCleanup(setattr, web_server, "_data_dir", self.original)
+
+    def test_all_device_states_use_one_props_request(self):
+        result = self.provider.refresh_states()
+        self.assertEqual(len(self.client.calls), 1)
+        self.assertEqual(len(self.client.calls[0]), 6)
+        self.assertEqual(result["tv1"]["state"]["4.1"], 401)
+        self.assertEqual(result["tv2"]["state"]["4.2"], 402)
+        self.assertEqual(result["tv1"]["state_seen"]["2.1"], 100)
+
+    def test_device_list_does_not_poll(self):
+        self.provider._states["tv1"] = {(4, 1): 7}
+        devices = self.provider.devices()
+        self.assertEqual(self.client.calls, [])
+        tv1 = [item for item in devices if item["did"] == "tv1"][0]
+        self.assertEqual(tv1["state"]["4.1"], 7)
 
 if __name__ == "__main__":
     unittest.main()

@@ -126,6 +126,10 @@ class Provider:
     def devices(self):
         return []
 
+    def refresh_states(self):
+        """Batch-refresh all devices' property values; cloud-only optimisation."""
+        return {}
+
     def models(self):
         """Distinct device models in this account (empty for demo)."""
         return []
@@ -1723,7 +1727,9 @@ class CloudProvider(Provider):
         for record in self._load_devices():
             did = record.get("did")
             try:
-                payload = self.view(did)
+                # The card grid only needs names/rooms/online first; the
+                # expensive state refresh runs in one batch via /api/states.
+                payload = self.view(did, refresh=False)
                 payload["room"] = self._room_of.get(str(did), "")
                 # 最后一次有数据的时间：离线卡片靠它说「上次在线什么时候」
                 payload["last_seen"] = _newest_seen(payload.get("state_seen"))
@@ -1737,35 +1743,41 @@ class CloudProvider(Provider):
                                "error": "spec unavailable"})
         return self._with_favorites(result)
 
-    def view(self, did):
-        if did in self._views:
-            view = self._views[did]
-        else:
-            record = None
-            for candidate in self._load_devices():
-                if candidate.get("did") == did:
-                    record = candidate
-                    break
-            if record is None:
-                raise KeyError(did)
-            urn = record.get("spec_type") or ""
-            if not urn:
-                raise KeyError("device %s has no spec_type" % did)
-            parsed = cloud.load_spec(urn, _spec_cache_dir())
-            view = model.DeviceView(
-                did=did, model=record.get("model") or "",
-                name=(record.get("name")
-                      or model_mod.display_model(record.get("model") or "")),
-                online=bool(record.get("isOnline")), spec=parsed,
-                catalog=model.load_catalog_entry(record.get("model") or ""),
-                layout=model.load_card_layout(record.get("model") or ""),
-                texts=self._plugin_texts(record.get("model") or ""))
-            self._views[did] = view
+    def _ensure_view(self, did):
+        """Build and cache the DeviceView without touching the network."""
+        view = self._views.get(did)
+        if view is not None:
+            return view
+        record = None
+        for candidate in self._load_devices():
+            if candidate.get("did") == did:
+                record = candidate
+                break
+        if record is None:
+            raise KeyError(did)
+        urn = record.get("spec_type") or ""
+        if not urn:
+            raise KeyError("device %s has no spec_type" % did)
+        parsed = cloud.load_spec(urn, _spec_cache_dir())
+        view = model.DeviceView(
+            did=did, model=record.get("model") or "",
+            name=(record.get("name")
+                  or model_mod.display_model(record.get("model") or "")),
+            online=bool(record.get("isOnline")), spec=parsed,
+            catalog=model.load_catalog_entry(record.get("model") or ""),
+            layout=model.load_card_layout(record.get("model") or ""),
+            texts=self._plugin_texts(record.get("model") or ""))
+        self._views[did] = view
+        return view
+
+    def view(self, did, refresh=True):
+        view = self._ensure_view(did)
         # Pull fresh values so the availability rules can be applied; without
         # this the UI would receive rules but no per-control `blocked` map.
         # a read failure must not hide the device
-        with contextlib.suppress(Exception):
-            self.refresh_state(did)
+        if refresh:
+            with contextlib.suppress(Exception):
+                self.refresh_state(did)
         payload = view.to_dict()
         payload["state"] = self._state_dict(did)
         payload["state_seen"] = self.state_seen(did)
@@ -1814,25 +1826,69 @@ class CloudProvider(Provider):
         return {"%d.%d" % key: stamp
                 for key, stamp in (self._state_at.get(did) or {}).items()}
 
+    def _apply_state_records(self, payload, default_did=None):
+        """Store every successful prop/get record; batch replies carry a did."""
+        for record in cloud.property_records(payload):
+            if record.get("code") != 0:
+                continue
+            did = default_did if default_did is not None else record.get("did")
+            siid = record.get("siid")
+            piid = record.get("piid")
+            if did is None or siid is None or piid is None:
+                continue
+            key = (siid, piid)
+            self._states.setdefault(did, {})[key] = record.get("value")
+            if record.get("updateTime"):
+                self._state_at.setdefault(did, {})[key] = int(
+                    record["updateTime"])
+
     def refresh_state(self, did):
         view = self._views.get(did)
         if view is None:
-            self.view(did)
-            view = self._views[did]
+            view = self._ensure_view(did)
         items = view.poll_items()
         if not items:
             return {}
         payload = self.client.props(items)
-        state = self._states.setdefault(did, {})
-        seen = self._state_at.setdefault(did, {})
-        for record in cloud.property_records(payload):
-            if record.get("code") != 0:
-                continue
-            key = (record["siid"], record["piid"])
-            state[key] = record.get("value")
-            if record.get("updateTime"):
-                seen[key] = int(record["updateTime"])
+        self._apply_state_records(payload, default_did=did)
         return self._state_dict(did)
+
+    STATE_BATCH_ITEMS = 250
+
+    def refresh_states(self):
+        """Refresh every device's values in one or a few batched prop/get calls.
+
+        ``/api/devices`` used to call refresh_state() once per device, which
+        meant 12+ sequential cloud round trips (4-5s) before the grid could
+        render.  The gateway accepts many (did, siid, piid) entries in one
+        request; measured with 14 devices it returned all 249 records in one
+        round trip.  Chunk conservatively for larger accounts.
+        """
+        dids = []
+        items = []
+        for record in self._load_devices():
+            did = record.get("did")
+            try:
+                view = self._ensure_view(did)
+            except Exception:                      # noqa: BLE001
+                continue
+            poll = list(view.poll_items())
+            if not poll:
+                continue
+            dids.append(did)
+            items.extend(poll)
+        for start in range(0, len(items), self.STATE_BATCH_ITEMS):
+            chunk = items[start:start + self.STATE_BATCH_ITEMS]
+            try:
+                payload = self.client.props(chunk)
+            except Exception as exc:               # noqa: BLE001
+                log_line("batch state refresh failed (%d items): %s: %s"
+                         % (len(chunk), type(exc).__name__, exc), "warning")
+                continue
+            self._apply_state_records(payload)
+        return {str(did): {"state": self._state_dict(did),
+                           "state_seen": self.state_seen(did)}
+                for did in dids}
 
     def set_property(self, did, siid, piid, value):
         """先在本地把能拒的全拒掉，最后才发一次云端请求。
@@ -2521,6 +2577,9 @@ class _Handler(BaseHTTPRequestHandler):
                 payload = self.provider.rooms()
                 payload["devices"] = self.provider.devices()
                 self._json(payload)
+            elif path == "/api/states":
+                refresh = getattr(self.provider, "refresh_states", None)
+                self._json({"states": refresh() if refresh else {}})
             elif path == "/api/device":
                 did = query.get("did")
                 if not did:
