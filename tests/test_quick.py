@@ -67,6 +67,19 @@ class TestQuick(unittest.TestCase):
             [(item["address"], item["kind"]) for item in actions],
             [("2.1", "toggle"), ("2.2", "enum"), ("2.4", "number")])
 
+    def test_malformed_card_type_does_not_break_other_actions(self):
+        device = {
+            "controls": [control("light", "on", "2.1", "switch")],
+        }
+        items = [
+            {"cardType": "not-a-number", "prop_key": "p:light:on"},
+            {"cardType": [], "prop_key": "p:light:on"},
+            {"cardType": 1, "prop_key": "p:light:on"},
+        ]
+        actions = quick.build_actions(items, device)
+        self.assertEqual(len(actions), 1)
+        self.assertEqual(actions[0]["kind"], "toggle")
+
     def test_status_only_card(self):
         device = {
             "controls": [

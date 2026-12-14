@@ -131,7 +131,12 @@ def build_actions(card_items, device):
     for index, item in enumerate(card_items):
         if not isinstance(item, dict):
             continue
-        card_type = int(item.get("cardType") or 0)
+        try:
+            card_type = int(item.get("cardType") or 0)
+        except (TypeError, ValueError):
+            # The config is downloaded at runtime; one malformed entry must not
+            # disable every other quick card or turn the API into a 500.
+            continue
         if card_type in (6, 14, 17, 18, 20):
             continue
         key = _property_key(item.get("prop_key"))

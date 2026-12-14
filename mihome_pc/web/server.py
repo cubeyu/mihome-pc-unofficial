@@ -1284,7 +1284,8 @@ class CloudProvider(Provider):
                     if int(home.get("shareflag") or 0) == 0)
         if owned >= self.MAX_OWNED_HOMES:
             return {"ok": False,
-                    "message": "\u5df2\u8fbe\u5230\u6700\u591a %d \u4e2a\u81ea\u5efa\u5bb6\u5ead\u7684\u4e0a\u9650"
+                    "message": "\u5df2\u8fbe\u5230\u6700\u591a %d \u4e2a"
+                               "\u81ea\u5efa\u5bb6\u5ead\u7684\u4e0a\u9650"
                                % self.MAX_OWNED_HOMES}
         try:
             payload = self.client.create_home(clean)
@@ -1317,7 +1318,8 @@ class CloudProvider(Provider):
                  if int(home.get("shareflag") or 0) == 0]
         if len(owned) <= 1:
             return {"ok": False,
-                    "message": "\u81f3\u5c11\u4fdd\u7559\u4e00\u4e2a\u81ea\u5df1\u521b\u5efa\u7684\u5bb6\u5ead"}
+                    "message": "\u81f3\u5c11\u4fdd\u7559\u4e00\u4e2a"
+                               "\u81ea\u5df1\u521b\u5efa\u7684\u5bb6\u5ead"}
         try:
             payload = self.client.delete_home(target.get("id"),
                                             target.get("uid"))
@@ -1360,7 +1362,8 @@ class CloudProvider(Provider):
         permit = int(target.get("permit_level") or 0)
         if int(target.get("shareflag") or 0) != 0 and permit < 9:
             return {"ok": False,
-                    "message": "\u6ca1\u6709\u4fee\u6539\u8fd9\u4e2a\u5bb6\u5ead\u540d\u79f0\u7684\u6743\u9650"}
+                    "message": "\u6ca1\u6709\u4fee\u6539\u8fd9\u4e2a\u5bb6\u5ead"
+                               "\u540d\u79f0\u7684\u6743\u9650"}
         try:
             payload = self.client.rename_home(
                 target.get("id"), target.get("uid"), clean,
@@ -1608,8 +1611,8 @@ class CloudProvider(Provider):
             log_line("mark read home=%s %r -> %r"
                      % (group["home_id"], dids, payload))
         self._messages_at = 0
-        return {"ok": ok, "message": "" if ok else "\u90e8\u5206\u6d88\u606f\u6807\u8bb0\u5931\u8d25",
-                "marked": marked}
+        message = "" if ok else "\u90e8\u5206\u6d88\u606f\u6807\u8bb0\u5931\u8d25"
+        return {"ok": ok, "message": message, "marked": marked}
 
     def delete_message(self, msg_id):
         current = self.messages()

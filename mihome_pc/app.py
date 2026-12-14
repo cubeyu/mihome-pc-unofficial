@@ -84,15 +84,16 @@ def stop(wait_seconds=5.0):
     log = logs.get("app")
     if not pid:
         log.info("stop: no app.lock")
-        _say("\u6ca1\u6709\u53d1\u73b0\u8fd0\u884c\u4e2d\u7684\u5b9e\u4f8b\uff08%s \u4e0d\u5b58\u5728\uff09"
-             % _lock_path())
-        _say("\u63d0\u793a\uff1a\u542f\u52a8\u65f6\u4f1a\u5199\u5165 app.lock\uff1b\u82e5\u662f\u624b\u52a8 kill \u6389\u7684\uff0c"
-             "\u5148\u628a\u5b83\u5220\u6389")
+        _say("\u6ca1\u6709\u53d1\u73b0\u8fd0\u884c\u4e2d\u7684\u5b9e\u4f8b"
+             "\uff08%s \u4e0d\u5b58\u5728\uff09" % _lock_path())
+        _say("\u63d0\u793a\uff1a\u542f\u52a8\u65f6\u4f1a\u5199\u5165 app.lock\uff1b"
+             "\u82e5\u662f\u624b\u52a8 kill \u6389\u7684\uff0c\u5148\u628a\u5b83\u5220\u6389")
         return 1
     if not responds(url):
         _drop_lock(force=True)
         log.info("stop: stale lock pid=%s url=%s, cleaned", pid, url)
-        _say("app.lock \u5df2\u8fc7\u671f\uff08PID %s \u4e0d\u5728\u54cd\u5e94\uff09\uff0c\u5df2\u6e05\u7406" % pid)
+        _say("app.lock \u5df2\u8fc7\u671f\uff08PID %s \u4e0d\u5728\u54cd\u5e94\uff09"
+             "\uff0c\u5df2\u6e05\u7406" % pid)
         return 0
     try:
         os.kill(int(pid), signal.SIGTERM)
@@ -107,7 +108,8 @@ def stop(wait_seconds=5.0):
     still_up = responds(url)
     _drop_lock(force=True)
     if still_up:
-        _say("\u8fdb\u7a0b %s \u4ecd\u5728\u54cd\u5e94\uff1a\u5b83\u53ef\u80fd\u4e0d\u662f\u672c\u7a0b\u5e8f"
+        _say("\u8fdb\u7a0b %s \u4ecd\u5728\u54cd\u5e94\uff1a"
+             "\u5b83\u53ef\u80fd\u4e0d\u662f\u672c\u7a0b\u5e8f"
              "\uff0c\u8bf7\u624b\u52a8\u5904\u7406" % pid)
         return 1
     _say("\u5df2\u505c\u6b62\uff08PID %s\uff0c%s\uff09" % (pid, url))

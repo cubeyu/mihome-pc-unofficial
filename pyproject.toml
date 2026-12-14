@@ -25,3 +25,5 @@ ignore = [
 "tests/*" = ["E501"]
 # Tools bootstrap sys.path before importing the package on purpose.
 "tools/*" = ["E501", "E402"]
+# Packaging scripts also bootstrap sys.path before their local imports.
+"packaging/*" = ["E402"]

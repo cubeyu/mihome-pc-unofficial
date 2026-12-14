@@ -3382,6 +3382,10 @@
   }
 
   function normalizeDisplay(spec, display) {
+    // Number("") / Number("   ") 都是 0；清空输入不是提交最小值。
+    if (display === null || display === undefined || String(display).trim() === "") {
+      return null;
+    }
     var value = Number(display);
     if (!isFinite(value)) { return null; }
     value = Math.max(spec.min, Math.min(spec.max, value));

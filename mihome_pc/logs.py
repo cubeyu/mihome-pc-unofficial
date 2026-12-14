@@ -30,7 +30,6 @@
 """
 import contextlib
 import datetime
-import io
 import logging
 import logging.handlers
 import os
@@ -419,4 +418,5 @@ if __name__ == "__main__":                       # pragma: no cover - 手工冒�
     setup(level="debug", console=True)
     with request_scope():
         get("demo").info("hello %s", "world")
-    print(open(log_path(), encoding="utf-8").read().strip())
+    with open(log_path(), encoding="utf-8") as handle:
+        print(handle.read().strip())

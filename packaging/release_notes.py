@@ -31,7 +31,8 @@ HIGHLIGHTS = {
     ),
     "0.7.47": (
         "新增「常用设备」页并作为默认首页：星标加入常用，页面集中显示常用设备的快捷操作卡片。",
-        "接入官方 MIoT 卡片配置：空调/灯光/音箱/暖风机等可直接操作开关、模式、温度和滑块；配置仅本机缓存，不随包发布。",
+        "接入官方 MIoT 卡片配置：空调/灯光/音箱/暖风机等可直接操作开关、模式、温度和滑块；"
+        "配置仅本机缓存，不随包发布。",
     ),
     "0.7.46": (
         "新增多家庭：独立「家庭」页支持切换、新建、重命名、删除自己创建的家庭。",
@@ -50,18 +51,25 @@ HIGHLIGHTS = {
         "自动用 passToken 续期并重试原请求；凭据文件同步更新，无需手动刷新或重启。",
     ),
     "0.7.42": (
-        "修复扫码登录 Cookie 合并：deviceId/uLocale 不再阻断 CookieJar 中的 passToken、userId 等会话 Cookie。",
-        "支持读取 302 中间响应写入 CookieJar 的 serviceToken；旧 location 换取失败时通过 serviceLogin 回退一次。",
+        "修复扫码登录 Cookie 合并：deviceId/uLocale 不再阻断 CookieJar 中的 "
+        "passToken、userId 等会话 Cookie。",
+        "支持读取 302 中间响应写入 CookieJar 的 serviceToken；旧 location 换取失败时"
+        "通过 serviceLogin 回退一次。",
         "真实扫码、凭据保存与刷新、刷新前后设备列表加载均已实测通过。",
     ),
     "0.7.41": (
-        "日志脱敏安全修复：崩溃文件、stderr 与 Windows 启动回溯统一过滤，report 对旧日志二次脱敏。",
-        "补齐真实 token 别名、登录 ticket、短密钥、单引号/转义 JSON 与 Bearer 变体；建议 0.7.40 用户升级。",
+        "日志脱敏安全修复：崩溃文件、stderr 与 Windows 启动回溯统一过滤，"
+        "report 对旧日志二次脱敏。",
+        "补齐真实 token 别名、登录 ticket、短密钥、单引号/转义 JSON 与 Bearer 变体；"
+        "建议 0.7.40 用户升级。",
     ),
     "0.7.40": (
-        "统一日志与诊断层：请求 ID 三处同值、密钥脱敏、失败弹框升级诊断框、report 诊断包、stop 留痕。",
-        "并入 0.7.39 的 deb 打包修复（目录条目/权限/控制字段）与 Linux 菜单图标、tarball 桌面集成。",
-        "产物文件名改用 pc-controller 前缀；界面与图标沿用 0.7.38 的 PC 控制端原创品牌，许可证仍为 PolyForm Noncommercial 1.0.0。",
+        "统一日志与诊断层：请求 ID 三处同值、密钥脱敏、失败弹框升级诊断框、"
+        "report 诊断包、stop 留痕。",
+        "并入 0.7.39 的 deb 打包修复（目录条目/权限/控制字段）与 Linux 菜单图标、"
+        "tarball 桌面集成。",
+        "产物文件名改用 pc-controller 前缀；界面与图标沿用 0.7.38 的 PC 控制端原创品牌，"
+        "许可证仍为 PolyForm Noncommercial 1.0.0。",
     ),
     "0.7.38": (
         "去除米家标识并换用原创 Logo，界面、托盘和系统入口统一为「PC 控制端」。",
@@ -164,8 +172,8 @@ def render(version, entries, limits=KNOWN_LIMITS, highlights=None):
         "",
         ("`sudo dpkg -i pc-controller_%s_all.deb`\uff0c\u6216\u76f4\u63a5\u89e3\u538b"
          % version),
-        ("`pc-controller-%s-linux.tar.gz` \u8fd0\u884c\uff08\u9700\u7cfb\u7edf Python 3.8+\uff09\u3002"
-         % version),
+        ("`pc-controller-%s-linux.tar.gz` \u8fd0\u884c"
+         "\uff08\u9700\u7cfb\u7edf Python 3.8+\uff09\u3002" % version),
         "",
         "## \u672c\u7248\u672c\u6ca1\u505a\u7684\u4e8b\uff08\u5148\u8bf4\u6e05\u695a\uff09",
         "",
