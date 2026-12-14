@@ -168,10 +168,10 @@ python -m mihome_pc selftest --env   # 附带数据目录/凭据/spec/插件文�
 
 想看看「空账号」长什么样：`MIHOME_PC_DEMO_EMPTY=1 python -m mihome_pc serve`。
 
-## 型号名与卡片布局（可选，本地生成）
+## 型号名、设备图标与卡片布局（可选，本地生成）
 
 **默认界面是通用的**：设备名用设备自己的 `model` 字段（例如 `minij.washer.v5`），
-卡片使用通用布局。仓库与安装包**不包含**中文型号目录和逐型号卡片布局——那两份额外数据来自米家安装包，
+没有设备产品图，卡片使用通用布局。仓库与安装包**不包含**中文型号目录、设备图标和逐型号卡片布局——这些额外数据来自米家安装包，
 本项目没有再分发权（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 风险 1）。
 
 如果你拥有米家安装包，可以**在你自己的机器上**生成，仅本机使用、不要公开再分发：
@@ -181,8 +181,20 @@ python tools\make_catalog.py          # -> <数据目录>\catalog\catalog.json
 python tools\make_card_layouts.py     # -> <数据目录>\catalog\card_layouts.json
 ```
 
+生成前需要先准备解包后的 APK 资源，路径相对源码仓库根目录：
+
+* `reverse\apk\unpack\assets\device_config\plugin_config_cn-zh_cn`（型号目录，含设备图标 `ic`）
+* `reverse\apk\unpack\assets\cardControl\configDes.json`（逐型号卡片布局）
+
+米家 APK 本质是 zip，解开后把上面两个文件放到对应位置即可；如果解包目录在仓库外，
+可以复制进仓库，或用目录联接让它出现在仓库的 `reverse\` 下。
+
+`make_catalog.py` 会写出 `catalog.json` 和 `catalog_categories.json`，其中 `catalog.json` 就是设备图标的来源；
+`make_card_layouts.py` 写出 `card_layouts.json`。**生成或补回文件后需要重启应用**（服务端启动时加载型号目录，
+只刷新浏览器不会重新读取）。
+
 * 数据目录默认 `%USERPROFILE%\.mihome-pc`（绿色版为程序目录旁的 `data\`）；
-* 程序**优先加载**该目录里的文件，没有就自动用通用界面；
+* 程序**优先加载**该目录里的文件，没有就自动用通用界面（无中文名、无设备图标）；
 * **升级安装不会删除**这些文件（安装脚本只覆盖程序目录，数据目录保持不动）；
 * 生成的 JSON 请不要提交到公开仓库或再次分发。
 
