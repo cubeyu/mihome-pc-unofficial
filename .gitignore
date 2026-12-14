@@ -36,3 +36,5 @@ docs/reverse/03-真机行为记录.md
 mihome_pc/assets/catalog.json
 mihome_pc/assets/catalog_categories.json
 mihome_pc/assets/card_layouts.json
+mihome_pc/assets/card_control_miotspec_config.json
+mihome_pc/assets/card_control_config.json

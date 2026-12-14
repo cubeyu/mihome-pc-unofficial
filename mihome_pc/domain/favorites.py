@@ -1,4 +1,4 @@
-"""Pinned devices: a tiny list the UI keeps at the top of the grid."""
+"""Common devices: the local list behind the dedicated 常用设备 page."""
 __all__ = ["order", "prune", "toggle"]
 
 

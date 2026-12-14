@@ -10,6 +10,8 @@ RESTRICTED_NAMES = {
     "catalog.json",
     "catalog_categories.json",
     "card_layouts.json",
+    "card_control_miotspec_config.json",
+    "card_control_config.json",
     "plugin_config_cn-zh_cn",
     "configdes.json",
     "resources.arsc",

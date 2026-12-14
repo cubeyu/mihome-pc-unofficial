@@ -18,6 +18,7 @@
 | `tests/fixtures/specs/*.json`、`mihome_pc/assets/demo/*.json` | 小米公开的 MIoT spec 实例（`miot-spec.org` 公开页面下载），仅作解析夹具与演示数据 | **未确认**：按公开规范数据使用，不声称适用项目许可证 | 见风险 2 |
 | `mihome_pc/assets/catalog.json`、`catalog_categories.json` | `tools/make_catalog.py` 从**米家 APK 内置** `assets/device_config/plugin_config_cn-zh_cn` 提取（12,160 条型号元数据） | **未确认**：数据源自小米客户端，公开再分发依据不成立 | **不进入任何公开产物；见处理结论 1** |
 | `mihome_pc/assets/card_layouts.json` | `tools/make_card_layouts.py` 从**米家 APK 内置** `assets/cardControl/configDes.json`（缓存的云端响应）提取 | **未确认**：同上 | **不进入任何公开产物；见处理结论 1** |
+| `card_control_miotspec_config`（常用设备快捷卡片） | **运行时不随包分发**：客户端从官方 appconfig 接口获取，只缓存到本机数据目录 | **未确认**：数据源自小米客户端 | **不进入任何公开产物** |
 | 插件文案 / 故障码解释 | **运行时不随包分发**：用户登录后由本程序按型号从云端下载、解包 `resources.arsc`，只写入本地 `data/plugin-texts/` | 不涉及再分发 | — |
 | 场景图标 | **不随包分发**：界面直接使用云端返回的图标 URL | 不涉及再分发 | — |
 | 米家 / Mi Home / 小米 名称与商标 | 仅用于**描述兼容对象** | 商标权归小米 | 见声明 |
@@ -37,6 +38,9 @@
 
 如需完整型号目录或专属卡片布局，用户可使用**自己合法拥有的米家安装包**在本地运行
 `tools/make_catalog.py` 和 `tools/make_card_layouts.py` 生成。生成结果只留在本地，不应提交或随公开产物再分发。
+
+常用设备快捷卡片使用的 `card_control_miotspec_config` 同样是小米客户端数据，项目只在运行时按需获取并缓存到本地，
+不进入公开产物；拿不到配置时快捷卡片会退回普通设备卡片。
 
 ### 风险 2：MIoT spec 夹具
 

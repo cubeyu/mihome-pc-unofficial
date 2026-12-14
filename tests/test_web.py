@@ -506,6 +506,10 @@ class TestScenes(WebTestCase):
         self.assertEqual(self.fixture.status_of("/api/favorites/toggle", "POST",
                                                  {}), 400)
 
+    def test_quick_actions_in_demo(self):
+        self.assertEqual(self.fixture.get("/api/quick-actions"),
+                         {"actions": {}})
+
     def test_scene_icons_in_demo(self):
         payload = self.fixture.get("/api/scene/icons")
         self.assertGreaterEqual(len(payload["icons"]), 1)

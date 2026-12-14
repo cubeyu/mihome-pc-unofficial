@@ -65,15 +65,19 @@ class TestProviderPersistence(unittest.TestCase):
         self.assertFalse(again["pinned"])
         self.assertEqual(self.provider.favorites()["dids"], [])
 
-    def test_device_list_is_sorted_and_flagged(self):
+    def test_device_list_is_flagged_without_reordering(self):
         washers = [d for d in self.provider.devices()
                    if d["did"] == "demo-washer"]
         self.assertTrue(washers, "demo data must contain the washer")
+        before = [d["did"] for d in self.provider.devices()]
         self.provider.toggle_favorite("demo-washer")
         devices = self.provider.devices()
-        self.assertEqual(devices[0]["did"], "demo-washer")
-        self.assertTrue(devices[0]["pinned"])
-        self.assertFalse(any(d["pinned"] for d in devices[1:]))
+        self.assertEqual([d["did"] for d in devices], before)
+        washer = [d for d in devices if d["did"] == "demo-washer"][0]
+        self.assertTrue(washer["pinned"])
+        self.assertEqual(washer["favorite_order"], 0)
+        self.assertFalse(any(d["pinned"] for d in devices
+                             if d["did"] != "demo-washer"))
 
 
 if __name__ == "__main__":

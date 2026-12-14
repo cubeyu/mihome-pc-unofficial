@@ -24,6 +24,7 @@ class TestDistributionPolicy(unittest.TestCase):
     def test_restricted_names_cover_catalog_apk_and_reverse_engineering(self):
         names = [
             "mihome_pc/assets/catalog.json",
+            "mihome_pc/assets/card_control_miotspec_config.json",
             "samples/official.APK",
             "mihome_pc/assets/resources.arsc",
             "reverse/jadx/source/Example.java",

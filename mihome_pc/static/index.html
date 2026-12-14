@@ -36,7 +36,11 @@
       </div>
     </div>
     <nav class="side-nav" id="side-nav">
-      <button class="nav-item active" type="button" data-nav="home">
+      <button class="nav-item active" type="button" data-nav="common">
+        <span class="nav-dot"></span>常用设备
+        <span class="nav-count" id="nav-common-count">0</span>
+      </button>
+      <button class="nav-item" type="button" data-nav="home">
         <span class="nav-dot"></span>全部设备
         <span class="nav-count" id="nav-device-count">0</span>
       </button>
@@ -84,7 +88,7 @@
   <main class="page">
     <header class="page-head" id="page-head">
       <div class="page-title-wrap">
-        <h1 id="page-title">全部设备</h1>
+        <h1 id="page-title">常用设备</h1>
         <p id="page-sub" class="meta">—</p>
       </div>
       <div class="page-tools">
@@ -100,8 +104,14 @@
       </div>
     </header>
 
-    <!-- 首页：房间筛选 + 设备卡片 -->
-    <section id="home-view">
+    <!-- 常用设备：设备快捷操作卡片的集合 -->
+    <section id="common-view">
+      <div class="grid quick-grid" id="common-grid"></div>
+      <div id="common-empty" class="hint" hidden></div>
+    </section>
+
+    <!-- 全部设备：房间筛选 + 设备卡片 -->
+    <section id="home-view" hidden>
       <div class="rooms" id="room-chips"></div>
       <div class="grid" id="device-grid"></div>
       <p id="empty-hint" class="hint" hidden>没有设备</p>

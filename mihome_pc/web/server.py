@@ -40,7 +40,8 @@ from ..domain import automation as automation_mod
 from ..domain import message as message_mod
 from ..domain import member as member_mod
 from ..domain import favorites as favorites_mod
-from ..xiaomi import auth, cloud, spec as spec_mod
+from ..domain import quick as quick_mod
+from ..xiaomi import appconfig, auth, cloud, spec as spec_mod
 import contextlib
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -114,14 +115,21 @@ class Provider:
         return {"ok": True, "pinned": pinned, "dids": dids}
 
     def _with_favorites(self, devices):
-        """Pinned first, and mark which ones are pinned for the UI."""
+        """Mark which devices belong to the local common-device list."""
         pinned = self.favorites()["dids"]
+        rank = {str(did): index for index, did in enumerate(pinned)}
         marked = []
         for device in devices:
             item = dict(device)
-            item["pinned"] = str(item.get("did")) in pinned
+            did = str(item.get("did") or "")
+            item["pinned"] = did in rank
+            item["favorite_order"] = rank.get(did)
             marked.append(item)
-        return favorites_mod.order(marked, pinned)
+        return marked
+
+    def quick_actions(self):
+        """Per-device quick operation references; empty when unavailable."""
+        return {"actions": {}}
 
     def devices(self):
         return []
@@ -753,6 +761,8 @@ class CloudProvider(Provider):
         self._home_record = None
         self._scenes = None
         self._scenes_at = 0.0
+        self._quick_entries = None
+        self._quick_entries_at = 0.0
 
     def status(self):
         return {"logged_in": True, "demo": False,
@@ -2062,6 +2072,70 @@ class CloudProvider(Provider):
                                "error": "spec unavailable"})
         return self._with_favorites(result)
 
+    QUICK_CONFIG_TTL = 86400.0
+
+    def _quick_config_path(self):
+        return os.path.join(_data_dir(), "catalog",
+                            "card_control_miotspec_config.json")
+
+    def _card_config_entries(self, force=False):
+        """Fetch/cache Xiaomi's per-type quick-card definition (not bundled)."""
+        now = time.time()
+        fresh = (now - (self._quick_entries_at or 0)) < self.QUICK_CONFIG_TTL
+        if self._quick_entries is not None and fresh and not force:
+            return self._quick_entries
+        path = self._quick_config_path()
+        file_entries = None
+        try:
+            if (now - os.path.getmtime(path)) < self.QUICK_CONFIG_TTL:
+                with open(path, encoding="utf-8") as handle:
+                    file_entries = json.load(handle)
+        except (OSError, ValueError):
+            file_entries = None
+        if file_entries is not None and not force:
+            self._quick_entries = file_entries
+            self._quick_entries_at = now
+            return file_entries
+        try:
+            entries = appconfig.fetch_action_config(self.client.base_url)
+        except Exception as exc:                # noqa: BLE001 - cards must degrade
+            log_line("quick action config failed: %s" % (exc,))
+            if file_entries is None:
+                file_entries = self._quick_entries or []
+            self._quick_entries = file_entries
+            # retry after a few minutes instead of every request
+            self._quick_entries_at = now - self.QUICK_CONFIG_TTL + 300.0
+            return file_entries
+        self._quick_entries = entries
+        self._quick_entries_at = now
+        log_line("quick action config loaded: %d entries" % len(entries))
+        if entries:
+            try:
+                directory = os.path.dirname(path)
+                if directory and not os.path.isdir(directory):
+                    os.makedirs(directory)
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as handle:
+                    json.dump(entries, handle, ensure_ascii=False,
+                              separators=(",", ":"))
+                os.replace(tmp, path)
+            except OSError as exc:              # noqa: BLE001
+                log_line("save quick action config failed: %s" % (exc,))
+        return entries
+
+    def quick_actions(self):
+        entries = self._card_config_entries()
+        actions = {}
+        if not entries:
+            return {"actions": actions}
+        for device in self.devices():
+            items = quick_mod.select_card_items(entries,
+                                                device.get("urn") or "")
+            refs = quick_mod.build_actions(items, device)
+            if refs:
+                actions[str(device.get("did") or "")] = refs
+        return {"actions": actions}
+
     def _ensure_view(self, did):
         """Build and cache the DeviceView without touching the network."""
         view = self._views.get(did)
@@ -2894,6 +2968,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(payload)
             elif path == "/api/homes":
                 self._json(self.provider.homes())
+            elif path == "/api/quick-actions":
+                self._json(self.provider.quick_actions())
             elif path == "/api/devices":
                 payload = self.provider.rooms()
                 payload["devices"] = self.provider.devices()

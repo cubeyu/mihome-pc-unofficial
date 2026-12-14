@@ -331,6 +331,49 @@ html, body { overflow-x: clip; }
 }
 .home-edit-box .field { text-align: left; }
 
+/* ---------- 常用设备：快捷操作卡片 ---------- */
+.quick-grid {
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+}
+.quick-body {
+  margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.quick-row { display: flex; flex-direction: column; gap: 7px; }
+.quick-row-inline {
+  flex-direction: row; align-items: center; justify-content: space-between; gap: 10px;
+}
+.quick-row-inline .quick-label {
+  flex: 1; min-width: 0; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis;
+}
+.quick-label { color: var(--text-dim); font-size: 12px; }
+.quick-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.quick-buttons .chip { padding: 4px 10px; font-size: 12px; }
+.quick-stepper { display: flex; align-items: center; gap: 6px; flex: none; }
+.quick-step {
+  width: 26px; height: 26px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--card); color: var(--text); cursor: pointer;
+  font-size: 16px; line-height: 1; padding: 0;
+}
+.quick-step:disabled { opacity: .35; cursor: not-allowed; }
+.quick-value {
+  min-width: 52px; text-align: center; font-variant-numeric: tabular-nums;
+  font-size: 12.5px;
+}
+.quick-slider-wrap { display: flex; align-items: center; gap: 8px; }
+.quick-slider { flex: 1; min-width: 0; accent-color: var(--accent); }
+.quick-select {
+  min-width: 0; max-width: 58%; height: 30px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--card); color: var(--text);
+  font: inherit; font-size: 12px; padding: 0 8px;
+}
+.quick-status { font-size: 12.5px; }
+#common-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+  padding: 42px 16px; text-align: center;
+}
+
 /* ---------- 详情 ---------- */
 /* 头部吸顶：滚动控件时「返回」一直看得见。top 等于顶栏高度。 */
 .detail-fixed {
@@ -1191,13 +1234,13 @@ body[data-theme], [data-theme="light"] .ghost.danger { background: transparent; 
 .icon-choice:hover { border-color: var(--accent); }
 .icon-choice.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 
-/* 收藏（置顶）星标：平时淡，悬停/已置顶时明显 */
+/* 常用设备星标：平时可见，悬停/已加入时明显 */
 .fav-star {
   flex: none; border: 0; background: transparent; cursor: pointer;
   font-size: 16px; line-height: 1; padding: 2px 4px; color: var(--text-dim);
-  opacity: 0; transition: opacity .12s, color .12s;
+  opacity: .55; transition: opacity .12s, color .12s;
 }
-.tile:hover .fav-star { opacity: .8; }
+.tile:hover .fav-star { opacity: .95; }
 .fav-star.on { opacity: 1; color: var(--accent); }
 .fav-star:hover { color: var(--accent); }
 .fav-star:disabled { opacity: .4; cursor: default; }
