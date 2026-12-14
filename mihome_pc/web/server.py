@@ -130,6 +130,20 @@ class Provider:
         """Batch-refresh all devices' property values; cloud-only optimisation."""
         return {}
 
+    def homes(self):
+        """Homes of the account plus which one is selected locally."""
+        return {"homes": [], "current": ""}
+
+    def select_home(self, home_id):
+        """Make ``home_id`` the locally selected home (no cloud switch call)."""
+        return {"ok": False, "message": "\u4e0d\u652f\u6301\u5207\u6362\u5bb6\u5ead"}
+
+    def create_home(self, name):
+        return {"ok": False, "message": "\u4e0d\u652f\u6301\u65b0\u5efa\u5bb6\u5ead"}
+
+    def delete_home(self, home_id):
+        return {"ok": False, "message": "\u4e0d\u652f\u6301\u5220\u9664\u5bb6\u5ead"}
+
     def models(self):
         """Distinct device models in this account (empty for demo)."""
         return []
@@ -184,7 +198,7 @@ class Provider:
         """Give a scene one of the catalogue icons."""
         raise NotImplementedError
 
-    def rename_home(self, name):
+    def rename_home(self, name, home_id=None):
         """Rename the current home; ``{ok, message}``."""
         raise NotImplementedError
 
@@ -431,11 +445,27 @@ class DemoProvider(Provider):
                     "message": "\u6f14\u793a\u6a21\u5f0f\uff1a\u540d\u5b57\u4e0d\u80fd\u4e3a\u7a7a"}
         return {"ok": True, "message": "\u6f14\u793a\u6a21\u5f0f\uff1a\u5df2\u6539\u540d"}
 
-    def rename_home(self, name):
+    def rename_home(self, name, home_id=None):
         if not (name or "").strip():
             return {"ok": False,
                     "message": "\u6f14\u793a\u6a21\u5f0f\uff1a\u540d\u5b57\u4e0d\u80fd\u4e3a\u7a7a"}
         return {"ok": True, "message": "\u6f14\u793a\u6a21\u5f0f\uff1a\u5df2\u6539\u540d"}
+
+    def homes(self):
+        rooms = self.rooms()
+        return {
+            "homes": [{
+                "id": "demo-home", "name": "\u6f14\u793a\u5bb6\u5ead",
+                "device_count": len(self.devices()),
+                "room_count": len(rooms.get("rooms") or []),
+                "is_owner": True, "can_rename": False, "can_delete": False,
+                "current": True,
+            }],
+            "current": "demo-home", "demo": True,
+        }
+
+    def select_home(self, home_id):
+        return {"ok": True, "home_id": "demo-home", "message": ""}
 
     def add_room(self, name):
         if not (name or "").strip():
@@ -500,7 +530,9 @@ class DemoProvider(Provider):
                 for msg_id, kind, title, _device, did, is_new in self.DEMO_MESSAGES]
         names = {did: device for _msg, _kind, _title, device, did, _new
                  in self.DEMO_MESSAGES if did}
-        return message_mod.normalise({"messages": rows}, names)
+        home_of = {did: {"id": "demo-home", "name": "\u6f14\u793a\u5bb6\u5ead",
+                         "owner_uid": 0} for did in self._views}
+        return message_mod.normalise({"messages": rows}, names, home_of=home_of)
 
     DEMO_SCENES = [
         ("demo-scene-movie", "\u89c2\u5f71\u6a21\u5f0f", "lighting",
@@ -708,6 +740,19 @@ class CloudProvider(Provider):
         self._room_of = {}
         self._wake_helper = None
         self._devices_at = 0.0
+        # Homes are listed account-wide, but switching is a local choice (the
+        # official app stores it in SharedPreferences and never calls a
+        # "switch home" API).  Persist it per account in our data directory.
+        self._homes = None
+        self._homes_at = 0.0
+        self._selected_home_id = None
+        self._selection_loaded = False
+        self._home_id_value = None
+        self._home_name = ""
+        self._home_uid = None
+        self._home_record = None
+        self._scenes = None
+        self._scenes_at = 0.0
 
     def status(self):
         return {"logged_in": True, "demo": False,
@@ -746,6 +791,119 @@ class CloudProvider(Provider):
             log_line("serviceToken renewed after expiry")
             return refreshed
 
+    HOMES_TTL = 20.0
+    MAX_OWNED_HOMES = 11
+
+    def _selection_path(self):
+        return os.path.join(_data_dir(), "selected_home.json")
+
+    def _load_selected_home_id(self):
+        if self._selection_loaded:
+            return self._selected_home_id
+        self._selection_loaded = True
+        try:
+            with open(self._selection_path(), encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        user_id = str(getattr(self.credentials, "user_id", "") or "")
+        if str(data.get("user_id") or "") != user_id:
+            return None
+        self._selected_home_id = str(data.get("home_id") or "") or None
+        return self._selected_home_id
+
+    def _save_selected_home_id(self, home_id):
+        path = self._selection_path()
+        try:
+            directory = os.path.dirname(path)
+            if directory and not os.path.isdir(directory):
+                os.makedirs(directory)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as handle:
+                json.dump({"user_id": str(getattr(self.credentials, "user_id", "") or ""),
+                           "home_id": str(home_id or "")},
+                          handle, ensure_ascii=False)
+            os.replace(tmp, path)
+        except OSError as exc:
+            log_line("save selected home failed: %s" % (exc,))
+
+    def _home_records(self, force=False):
+        fresh = (time.time() - (self._homes_at or 0)) < self.HOMES_TTL
+        if self._homes is not None and fresh and not force:
+            return self._homes
+        try:
+            payload = self.client.homes() or {}
+        except Exception as exc:                # noqa: BLE001
+            log_line("home list failed: %s" % (exc,))
+            return self._homes if self._homes is not None else []
+        homes = payload.get("homelist") if isinstance(payload, dict) else []
+        if not isinstance(homes, list):
+            homes = []
+        self._homes = homes
+        self._homes_at = time.time()
+        return homes
+
+    def _selected_home(self, homes=None):
+        homes = self._home_records() if homes is None else homes
+        if not homes:
+            return None
+        selected = self._load_selected_home_id()
+        for home in homes:
+            if str(home.get("id") or "") == str(selected or ""):
+                self._selected_home_id = str(home.get("id") or "")
+                return home
+        home = homes[0]
+        self._selected_home_id = str(home.get("id") or "")
+        return home
+
+    def _home_by_id(self, home_id, force=False):
+        wanted = str(home_id or "")
+        for home in self._home_records(force=force):
+            if str(home.get("id") or "") == wanted:
+                return home
+        return None
+
+    @staticmethod
+    def _home_dids(home):
+        """Union of a home's top-level dids and all room dids."""
+        dids = set()
+        for value in (home.get("dids") or []):
+            if value:
+                dids.add(str(value))
+        for room in (home.get("roomlist") or []):
+            if not isinstance(room, dict):
+                continue
+            for value in (room.get("dids") or []):
+                if value:
+                    dids.add(str(value))
+        return dids
+
+    def _home_device_records(self):
+        home = self._selected_home()
+        if home is None:
+            return []
+        allowed = self._home_dids(home)
+        return [record for record in self._load_devices()
+                if str(record.get("did")) in allowed]
+
+    def _invalidate_home_caches(self, homes=False):
+        self._rooms = None
+        self._rooms_at = 0.0
+        self._room_of = {}
+        self._home_id_value = None
+        self._home_name = ""
+        self._home_uid = None
+        self._home_record = None
+        self._scenes = None
+        self._scenes_at = 0.0
+        self._messages_at = 0
+        self._wake_helper = None
+        if homes:
+            self._homes = None
+            self._homes_at = 0.0
+
     def wake_helper(self):
         """Find an online Xiaoai speaker in this account.
 
@@ -756,7 +914,7 @@ class CloudProvider(Provider):
         if self._wake_helper:
             return self._wake_helper          # 只缓存命中结果，别把「没找到」缓存死
         best = None
-        for record in self._load_devices():
+        for record in self._home_device_records():
             model = (record.get("model") or "").lower()
             if "speaker" not in model and "xiaoai" not in model:
                 continue
@@ -772,7 +930,7 @@ class CloudProvider(Provider):
 
     def presence(self, did):
         record = None
-        for candidate in self._load_devices():
+        for candidate in self._home_device_records():
             if str(candidate.get("did")) == str(did):
                 record = candidate
                 break
@@ -804,7 +962,7 @@ class CloudProvider(Provider):
         is the fallback when an account has no Xiaoai device.
         """
         record = None
-        for candidate in self._load_devices():
+        for candidate in self._home_device_records():
             if str(candidate.get("did")) == str(did):
                 record = candidate
                 break
@@ -864,14 +1022,9 @@ class CloudProvider(Provider):
         ``hidden`` and a countdown, so the client only has to label them.
         """
         info = self.rooms()
-        homes = []
-        try:
-            homes = (self.client.homes() or {}).get("homelist") or []
-        except Exception:                       # noqa: BLE001
+        home = self._selected_home()
+        if home is None:
             return {"total": 0, "groups": []}
-        if not homes:
-            return {"total": 0, "groups": []}
-        home = homes[0]
         owner = home.get("uid")
         try:
             payload = self.client.home_status(home.get("id"), owner)
@@ -921,17 +1074,12 @@ class CloudProvider(Provider):
         if self._rooms is not None and fresh:
             return self._rooms
         info = {"home": "", "rooms": []}
-        try:
-            payload = self.client.homes() or {}
-        except Exception:                       # noqa: BLE001
+        home = self._selected_home(self._home_records(force=True))
+        if home is None:
             self._rooms = info
             return info
-        homes = payload.get("homelist") or []
-        if not homes:
-            self._rooms = info
-            return info
-        home = homes[0]
         info["home"] = home.get("name") or ""
+        self._home_id_value = home.get("id")
         self._home_uid = home.get("uid")      # rename/move need the owner
         self._home_name = home.get("name") or ""
         self._home_record = home              # rename keeps icon/background
@@ -954,6 +1102,7 @@ class CloudProvider(Provider):
         return getattr(self, "_home_record", {}) or {}
 
     def _owner(self):
+        self._home_id()                 # fills _home_uid for the selected home
         return getattr(self, "_home_uid", None) or getattr(
             self.credentials, "user_id", None)
 
@@ -1075,27 +1224,149 @@ class CloudProvider(Provider):
         log_line("rename device %s -> %r: %r" % (did, clean, payload))
         return {"ok": True, "message": ""}
 
-    def rename_home(self, name):
+    def homes(self):
+        homes = self._home_records()
+        selected = self._selected_home(homes)
+        current_id = str(selected.get("id") or "") if selected else ""
+        owned_count = sum(1 for home in homes
+                          if int(home.get("shareflag") or 0) == 0)
+        result = []
+        for home in homes:
+            shareflag = int(home.get("shareflag") or 0)
+            permit = int(home.get("permit_level") or 0)
+            is_owner = shareflag == 0
+            result.append({
+                "id": str(home.get("id") or ""),
+                "name": home.get("name") or "",
+                "device_count": len(self._home_dids(home)),
+                "room_count": len(home.get("roomlist") or []),
+                "is_owner": is_owner,
+                "can_rename": is_owner or permit >= 9,
+                "can_delete": is_owner and owned_count > 1,
+                "shareflag": shareflag,
+                "permit_level": permit,
+                "current": str(home.get("id") or "") == current_id,
+            })
+        return {"homes": result, "current": current_id}
+
+    def select_home(self, home_id):
+        home = self._home_by_id(home_id, force=True)
+        if home is None:
+            return {"ok": False, "message": "\u6ca1\u6709\u8fd9\u4e2a\u5bb6\u5ead"}
+        self._selected_home_id = str(home.get("id") or "")
+        self._selection_loaded = True
+        self._save_selected_home_id(self._selected_home_id)
+        self._invalidate_home_caches()
+        log_line("select home %s (%s)" % (self._selected_home_id,
+                                           home.get("name") or ""))
+        return {"ok": True, "home_id": self._selected_home_id,
+                "name": home.get("name") or "", "message": ""}
+
+    def create_home(self, name):
+        clean = (name or "").strip()
+        if not clean:
+            return {"ok": False, "message": "\u5bb6\u5ead\u540d\u4e0d\u80fd\u4e3a\u7a7a"}
+        if len(clean) > 41:
+            return {"ok": False,
+                    "message": "\u5bb6\u5ead\u540d\u592a\u957f\uff08\u2264 41 \u5b57\uff09"}
+        homes = self._home_records(force=True)
+        owned = sum(1 for home in homes
+                    if int(home.get("shareflag") or 0) == 0)
+        if owned >= self.MAX_OWNED_HOMES:
+            return {"ok": False,
+                    "message": "\u5df2\u8fbe\u5230\u6700\u591a %d \u4e2a\u81ea\u5efa\u5bb6\u5ead\u7684\u4e0a\u9650"
+                               % self.MAX_OWNED_HOMES}
+        try:
+            payload = self.client.create_home(clean)
+        except Exception as exc:                # noqa: BLE001
+            log_line("create home failed: %s" % (exc,))
+            return {"ok": False, "message": str(exc)[:160]}
+        new_id = ""
+        if isinstance(payload, dict):
+            new_id = str(payload.get("id") or payload.get("result")
+                         or payload.get("home_id") or "")
+        elif payload is not None:
+            new_id = str(payload)
+        self._invalidate_home_caches(homes=True)
+        log_line("create home -> %r: %r" % (clean, payload))
+        return {"ok": True, "home_id": str(new_id), "message": ""}
+
+    def delete_home(self, home_id):
+        homes = self._home_records(force=True)
+        target = None
+        for home in homes:
+            if str(home.get("id") or "") == str(home_id or ""):
+                target = home
+                break
+        if target is None:
+            return {"ok": False, "message": "\u6ca1\u6709\u8fd9\u4e2a\u5bb6\u5ead"}
+        if int(target.get("shareflag") or 0) != 0:
+            return {"ok": False,
+                    "message": "\u53ea\u80fd\u5220\u9664\u81ea\u5df1\u521b\u5efa\u7684\u5bb6\u5ead"}
+        owned = [home for home in homes
+                 if int(home.get("shareflag") or 0) == 0]
+        if len(owned) <= 1:
+            return {"ok": False,
+                    "message": "\u81f3\u5c11\u4fdd\u7559\u4e00\u4e2a\u81ea\u5df1\u521b\u5efa\u7684\u5bb6\u5ead"}
+        try:
+            payload = self.client.delete_home(target.get("id"),
+                                            target.get("uid"))
+        except Exception as exc:                # noqa: BLE001
+            log_line("delete home failed: %s" % (exc,))
+            return {"ok": False, "message": str(exc)[:160]}
+        if payload is False or (isinstance(payload, dict)
+                                and payload.get("affect") == 0):
+            return {"ok": False,
+                    "message": "\u5220\u9664\u5bb6\u5ead\u88ab\u62d2\u7edd"}
+        current_id = str(getattr(self, "_selected_home_id", "") or "")
+        remaining = [home for home in homes
+                     if str(home.get("id") or "") != str(target.get("id"))]
+        if str(target.get("id") or "") == current_id:
+            fallback = remaining[0] if remaining else None
+            self._selected_home_id = str(fallback.get("id") or "") if fallback else ""
+            self._selection_loaded = True
+            self._save_selected_home_id(self._selected_home_id)
+        self._invalidate_home_caches(homes=True)
+        log_line("delete home %s -> %r" % (target.get("id"), payload))
+        return {"ok": True, "home_id": str(target.get("id") or ""),
+                "current": self._selected_home_id or "", "message": ""}
+
+    def rename_home(self, name, home_id=None):
         clean = (name or "").strip()
         if not clean:
             return {"ok": False,
                     "message": "\u5bb6\u5ead\u540d\u4e0d\u80fd\u4e3a\u7a7a"}
-        try:
-            info = self._load_home()
-        except Exception as exc:            # noqa: BLE001
-            return {"ok": False, "message": str(exc)[:160]}
+        if len(clean) > 41:
+            return {"ok": False,
+                    "message": "\u5bb6\u5ead\u540d\u592a\u957f\uff08\u2264 41 \u5b57\uff09"}
+        if home_id:
+            target = self._home_by_id(home_id)
+            if target is None:
+                target = self._home_by_id(home_id, force=True)
+        else:
+            target = self._selected_home()
+        if target is None:
+            return {"ok": False, "message": "\u6ca1\u6709\u8fd9\u4e2a\u5bb6\u5ead"}
+        permit = int(target.get("permit_level") or 0)
+        if int(target.get("shareflag") or 0) != 0 and permit < 9:
+            return {"ok": False,
+                    "message": "\u6ca1\u6709\u4fee\u6539\u8fd9\u4e2a\u5bb6\u5ead\u540d\u79f0\u7684\u6743\u9650"}
         try:
             payload = self.client.rename_home(
-                info.get("id"), info.get("uid"), clean,
-                icon=info.get("icon"),
-                smart_room_background=info.get("smart_room_background"),
-                smart_scene_background=info.get("smart_scene_background"))
-        except Exception as exc:            # noqa: BLE001
+                target.get("id"), target.get("uid"), clean,
+                icon=target.get("icon"),
+                smart_room_background=target.get("smart_room_background"),
+                smart_scene_background=target.get("smart_scene_background"))
+        except Exception as exc:                # noqa: BLE001
             log_line("rename home failed: %s" % (exc,))
             return {"ok": False, "message": str(exc)[:160]}
-        self._home_name = clean
-        log_line("rename home -> %r: %r" % (clean, payload))
-        return {"ok": True, "message": ""}
+        self._home_name = clean if str(target.get("id") or "") == str(
+            getattr(self, "_selected_home_id", "") or "") else self._home_name
+        self._invalidate_home_caches(homes=True)
+        log_line("rename home %s -> %r: %r"
+                 % (target.get("id"), clean, payload))
+        return {"ok": True, "home_id": str(target.get("id") or ""),
+                "message": ""}
 
     def add_room(self, name):
         clean = (name or "").strip()
@@ -1112,6 +1383,7 @@ class CloudProvider(Provider):
             log_line("add room %r failed: %s" % (clean, exc))
             return {"ok": False, "message": str(exc)[:160]}
         self._rooms_at = 0
+        self._homes_at = 0.0
         room_id = ""
         if isinstance(payload, dict):
             # the gateway answers {"roomid": "<room_id>", "did": []}
@@ -1127,6 +1399,7 @@ class CloudProvider(Provider):
             log_line("delete room %s failed: %s" % (room_id, exc))
             return {"ok": False, "message": str(exc)[:160]}
         self._rooms_at = 0
+        self._homes_at = 0.0
         log_line("delete room %s -> %r" % (room_id, payload))
         return {"ok": True, "message": ""}
 
@@ -1138,6 +1411,7 @@ class CloudProvider(Provider):
             log_line("move %s -> %s failed: %s" % (did, room_id, exc))
             return {"ok": False, "message": str(exc)[:160]}
         self._rooms_at = 0
+        self._homes_at = 0.0
         self._devices_at = 0                 # the device's room label changed
         log_line("move %s -> %s: %r" % (did, room_id, payload))
         return {"ok": True, "message": ""}
@@ -1150,14 +1424,14 @@ class CloudProvider(Provider):
         if len(clean) > 20:
             return {"ok": False,
                     "message": "\u623f\u95f4\u540d\u592a\u957f\uff08\u2264 20 \u5b57\uff09"}
-        owner = getattr(self, "_home_uid", None) or getattr(
-            self.credentials, "user_id", None)
+        owner = self._owner()
         try:
             payload = self.client.set_room(owner, room_id, name=clean)
         except Exception as exc:            # noqa: BLE001
             log_line("rename room %s failed: %s" % (room_id, exc))
             return {"ok": False, "message": str(exc)[:160]}
         self._rooms_at = 0                  # chips must show the new name
+        self._homes_at = 0.0
         log_line("rename room %s -> %s: %r" % (room_id, clean, payload))
         return {"ok": True, "message": ""}
 
@@ -1213,6 +1487,22 @@ class CloudProvider(Provider):
 
     MESSAGES_TTL = 20.0
 
+    def _home_maps(self):
+        """did -> home ref, and home id -> name/owner for message grouping."""
+        by_did = {}
+        by_id = {}
+        for home in self._home_records():
+            ref = {"id": str(home.get("id") or ""),
+                   "name": home.get("name") or "",
+                   "owner_uid": home.get("uid") or 0}
+            if not ref["id"]:
+                continue
+            by_id[ref["id"]] = {"name": ref["name"],
+                                "owner_uid": ref["owner_uid"]}
+            for did in self._home_dids(home):
+                by_did[did] = ref
+        return by_did, by_id
+
     def messages(self):
         fresh = (time.time() - (getattr(self, "_messages_at", 0) or 0)) < self.MESSAGES_TTL
         if getattr(self, "_messages", None) is not None and fresh:
@@ -1226,7 +1516,9 @@ class CloudProvider(Provider):
         for record in self._load_devices():
             names[str(record.get("did"))] = (record.get("name")
                                               or record.get("model") or "")
-        data = message_mod.normalise(payload, names)
+        home_of, home_lookup = self._home_maps()
+        data = message_mod.normalise(payload, names, home_of=home_of,
+                                     home_lookup=home_lookup)
         self._messages = data
         self._messages_at = time.time()
         return data
@@ -1245,7 +1537,9 @@ class CloudProvider(Provider):
         for record in self._load_devices():
             names[str(record.get("did"))] = (record.get("name")
                                               or record.get("model") or "")
-        return message_mod.normalise(payload, names)
+        home_of, home_lookup = self._home_maps()
+        return message_mod.normalise(payload, names, home_of=home_of,
+                                     home_lookup=home_lookup)
 
     def members(self):
         home_id = self._home_id()
@@ -1258,23 +1552,54 @@ class CloudProvider(Provider):
 
     def mark_messages_read(self):
         current = self.messages()
-        dids = [item["did"] for item in current["messages"] if item["did"]]
-        if not dids:
+        by_did, by_id = self._home_maps()
+        current_home = self._home_id()
+        current_owner = getattr(self, "_home_uid", None) or getattr(
+            self.credentials, "user_id", None)
+        groups = {}
+        for item in current["messages"]:
+            did = item.get("did")
+            if not did:
+                continue
+            home_id = item.get("home_id") or ""
+            owner = item.get("home_owner") or 0
+            ref = by_did.get(did)
+            if ref:
+                home_id = home_id or ref.get("id") or ""
+                owner = owner or ref.get("owner_uid") or 0
+            if home_id and not owner:
+                ref = by_id.get(str(home_id)) or {}
+                owner = ref.get("owner_uid") or 0
+            if not home_id:
+                home_id = current_home or 0
+                owner = owner or current_owner or 0
+            key = (str(home_id or 0), str(owner or 0))
+            group = groups.setdefault(key, {"home_id": home_id,
+                                            "owner": owner, "dids": []})
+            group["dids"].append(str(did))
+        if not groups:
             return {"ok": False,
                     "message": "\u6ca1\u6709\u53ef\u5b9a\u4f4d\u7684\u8bbe\u5907\u6d88\u606f"}
-        home_id = self._home_id()          # also fills _home_uid from the home
-        owner = getattr(self, "_home_uid", None) or getattr(
-            self.credentials, "user_id", None)
-        try:
-            payload = self.client.mark_messages_read(
-                sorted(set(dids)), home_id or 0, owner or 0)
-        except Exception as exc:            # noqa: BLE001
-            log_line("mark read failed: %s" % (exc,))
-            return {"ok": False, "message": str(exc)[:160]}
+        ok = True
+        marked = 0
+        for group in groups.values():
+            dids = sorted(set(group["dids"]))
+            marked += len(dids)
+            try:
+                payload = self.client.mark_messages_read(
+                    dids, group["home_id"] or 0, group["owner"] or 0)
+            except Exception as exc:        # noqa: BLE001
+                log_line("mark read home=%s failed: %s"
+                         % (group["home_id"], exc))
+                ok = False
+                continue
+            if not payload:
+                ok = False
+            log_line("mark read home=%s %r -> %r"
+                     % (group["home_id"], dids, payload))
         self._messages_at = 0
-        log_line("mark read %r -> %r" % (sorted(set(dids)), payload))
-        return {"ok": bool(payload), "message": "",
-                "marked": len(set(dids))}
+        return {"ok": ok, "message": "" if ok else "\u90e8\u5206\u6d88\u606f\u6807\u8bb0\u5931\u8d25",
+                "marked": marked}
 
     def delete_message(self, msg_id):
         current = self.messages()
@@ -1297,20 +1622,14 @@ class CloudProvider(Provider):
     SCENES_TTL = 15.0
 
     def _home_id(self):
-        """Id of the first home, cached briefly (scenes need it)."""
-        fresh = (time.time() - (getattr(self, "_home_at", 0) or 0)) < 60
-        if getattr(self, "_home_id_value", None) and fresh:
-            return self._home_id_value
-        try:
-            payload = self.client.homes() or {}
-        except Exception:                   # noqa: BLE001 - scenes are optional
+        """Id of the locally selected home (scenes/status/members need it)."""
+        home = self._selected_home()
+        if home is None:
             return None
-        homes = payload.get("homelist") or []
-        home = homes[0] if homes else {}
         self._home_id_value = home.get("id")
         self._home_name = home.get("name") or ""
         self._home_uid = home.get("uid")
-        self._home_at = time.time()
+        self._home_record = home
         return self._home_id_value
 
     def scenes(self):
@@ -1724,7 +2043,7 @@ class CloudProvider(Provider):
     def devices(self):
         self.rooms()                            # populate the did -> room map
         result = []
-        for record in self._load_devices():
+        for record in self._home_device_records():
             did = record.get("did")
             try:
                 # The card grid only needs names/rooms/online first; the
@@ -1866,7 +2185,7 @@ class CloudProvider(Provider):
         """
         dids = []
         items = []
-        for record in self._load_devices():
+        for record in self._home_device_records():
             did = record.get("did")
             try:
                 view = self._ensure_view(did)
@@ -2573,9 +2892,14 @@ class _Handler(BaseHTTPRequestHandler):
                         log_line("status: credentials unreadable: %s" % (exc,))
                 payload["login"] = self.login_flow.status() if self.login_flow else None
                 self._json(payload)
+            elif path == "/api/homes":
+                self._json(self.provider.homes())
             elif path == "/api/devices":
                 payload = self.provider.rooms()
                 payload["devices"] = self.provider.devices()
+                homes = self.provider.homes()
+                payload["homes"] = homes.get("homes") or []
+                payload["home_id"] = homes.get("current") or ""
                 self._json(payload)
             elif path == "/api/states":
                 refresh = getattr(self.provider, "refresh_states", None)
@@ -2737,12 +3061,31 @@ class _Handler(BaseHTTPRequestHandler):
                     self._json({"error": "did/name required"}, 400)
                     return
                 self._json(self.provider.rename_device(str(did), name))
+            elif path == "/api/home/select":
+                home_id = body.get("id") or body.get("home_id")
+                if not home_id:
+                    self._json({"error": "home id required"}, 400)
+                    return
+                self._json(self.provider.select_home(str(home_id)))
+            elif path == "/api/home/create":
+                name = body.get("name")
+                if name is None:
+                    self._json({"error": "name required"}, 400)
+                    return
+                self._json(self.provider.create_home(name))
+            elif path == "/api/home/delete":
+                home_id = body.get("id") or body.get("home_id")
+                if not home_id:
+                    self._json({"error": "home id required"}, 400)
+                    return
+                self._json(self.provider.delete_home(str(home_id)))
             elif path == "/api/home/rename":
                 name = body.get("name")
                 if name is None:
                     self._json({"error": "name required"}, 400)
                     return
-                self._json(self.provider.rename_home(name))
+                home_id = body.get("id") or body.get("home_id")
+                self._json(self.provider.rename_home(name, home_id=home_id))
             elif path == "/api/room/add":
                 name = body.get("name")
                 if name is None:

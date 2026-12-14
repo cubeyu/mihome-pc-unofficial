@@ -426,6 +426,22 @@ class CloudClient:
             body["smart_scene_background"] = smart_scene_background
         return self.post("/homeroom/ctrhome", body)
 
+    def create_home(self, name, room_names=None):
+        """Create a home (``/homeroom/addhome``); returns the new home id."""
+        body = {
+            "bssid": "", "name": name, "background": "", "icon": "",
+            "city_id": "", "address": "", "roomid": [],
+            "room_names": list(room_names or ("\u5367\u5ba4", "\u5ba2\u5385")),
+        }
+        return self.post("/homeroom/addhome", body)
+
+    def delete_home(self, home_id, home_owner):
+        """Delete a home (``/homeroom/ctrhome`` with ``type:delete``)."""
+        return self.post("/homeroom/ctrhome", {
+            "id": str(home_id), "type": "delete",
+            "home_owner": int(home_owner),
+        })
+
     def add_room(self, home_owner, parent_id, name, background=""):
         """Create a room under a home (``/homeroom/addroom``)."""
         body = {"type": "addroom", "name": name,

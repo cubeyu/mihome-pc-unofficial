@@ -5,6 +5,42 @@
 
 ---
 
+## 0.7.46 — 2026-12-15
+
+多家庭支持与消息按家庭分组。
+
+### 1. 家庭选择与管理
+
+* 逆向确认：官方 App 切换家庭是本地选择（SharedPreferences `homeid`），没有云端切换接口；
+  设备归属来自 `/v2/homeroom/gethome_merged` 的 `homelist[].dids` 与 `roomlist[].dids`。
+  `/v2/home/device_list_page` 即使传 `home_id` 也会返回账号全部设备，因此必须按家庭 did 集合过滤。
+* `CloudProvider` 缓存 homelist，本地选择持久化到 `selected_home.json`（按 user_id 隔离）；
+  新增 `/api/homes`、`/api/home/select`、`/api/home/create`、`/api/home/delete`，
+  `/api/home/rename` 可指定家庭 id。房间、场景、成员、状态、设备列表和 `/api/states` 统一使用选中家庭。
+* 创建使用 `/homeroom/addhome`，删除使用 `/homeroom/ctrhome`（`type:delete`），改名使用 `type:set`；
+  自建家庭上限 11 个、至少保留 1 个；共享家庭不能删除，非管理员不能改名。
+* 前端新增独立「家庭」页面（侧栏入口 + 点击家庭名进入），显示设备数/房间数/当前标记，
+  支持切换、新建、重命名、删除；新建/改名用弹窗，删除二次确认。
+
+### 2. 消息按家庭分组
+
+* `message.normalise` 读取 `params.body.home_id`、`homeRoomExtra.homeName`、`owner_uid`
+  （顶层 `home_id` 经常是 0），缺失时按 did → 家庭映射回填。
+* 消息页按家庭分组显示（当前家庭排最前，未归属的归入「系统通知」），每组显示条数和未读数。
+* 「全部标为已读」按家庭 + owner 分组调用 `batch_read_msg`，不再把不同家庭的 did 混在一个 home_id 下。
+
+### 3. 验证
+
+* 新增 `tests/test_homes.py` 6 条：设备按家庭过滤、家庭计数与权限、选择持久化、批量状态只覆盖当前家庭、
+  创建/改名/删除、共享家庭禁止删除。`tests/test_message.py` 新增 2 条：从 params 读取家庭、按家庭分组标记已读。
+  Python 3.8 全量 **628** 条单测通过（3 条按环境跳过）。
+* 真账号实测（含临时家庭创建/改名/删除后清理）：账号 3 个家庭分别 13 / 1 / 0 台设备；
+  切到第二家庭后 `/api/devices` 只返回 1 台、`/api/states` 只覆盖该设备；
+  消息接口返回的 4 条消息带出两个家庭的 `home_id`/`home_name`。
+* 无头浏览器截图确认家庭管理页和消息家庭分组正常显示。
+
+---
+
 ## 0.7.45 — 2026-12-15
 
 首页加载与页面切换体验优化。

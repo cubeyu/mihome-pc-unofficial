@@ -143,6 +143,16 @@ class TestRefresh(WebTestCase):
         self.assertIn("states", payload)
         self.assertIsInstance(payload["states"], dict)
 
+    def test_homes_endpoint_returns_demo_home(self):
+        payload = self.fixture.get("/api/homes")
+        self.assertEqual(payload["current"], "demo-home")
+        self.assertEqual(payload["homes"][0]["id"], "demo-home")
+
+    def test_devices_payload_carries_the_home_list(self):
+        payload = self.fixture.get("/api/devices")
+        self.assertEqual(payload["home_id"], "demo-home")
+        self.assertTrue(payload["homes"])
+
 
 class TestDemoEmptyMode(unittest.TestCase):
     """MIHOME_PC_DEMO_EMPTY=1 is how the empty states get exercised."""
@@ -942,6 +952,14 @@ class TestCloudBatchStates(unittest.TestCase):
             for did in ("tv1", "tv2")
         ]
         self.provider._devices_at = time.time()
+        self.provider._homes = [{
+            "id": "h1", "name": "home", "uid": "u1", "dids": [],
+            "roomlist": [{"id": "r1", "name": "room",
+                          "dids": ["tv1", "tv2"]}],
+        }]
+        self.provider._homes_at = time.time()
+        self.provider._selected_home_id = "h1"
+        self.provider._selection_loaded = True
         self.provider._rooms = {"home": "home", "rooms": []}
         self.provider._rooms_at = time.time()
         self.provider._room_of = {}

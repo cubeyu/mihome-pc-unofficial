@@ -8,6 +8,8 @@
     devices: [],
     rooms: [],
     home: "",
+    homes: [],
+    homeId: "",
     filterRoom: "",
     current: null,
     status: null,
@@ -17,6 +19,7 @@
     query: "",
     scenes: null,
     homeStatus: null,
+    homeEdit: null,
     rowUpdaters: {},
     tileUpdaters: {},
     devicesSeq: 0,
@@ -199,6 +202,9 @@
       state.devices = payload.devices || [];
       state.rooms = payload.rooms || [];
       state.home = payload.home || "";
+      state.homes = payload.homes || [];
+      state.homeId = payload.home_id || "";
+      updateHomeCount();
       var demo = !!(state.status && state.status.demo);
       state.devices.forEach(function (device) {
         // Cards appear as soon as the metadata is in; values arrive through
@@ -406,6 +412,7 @@
     $("detail-view").hidden = true;
     if ($("scenes-view")) { $("scenes-view").hidden = true; }
     if ($("messages-view")) { $("messages-view").hidden = true; }
+    if ($("homes-view")) { $("homes-view").hidden = true; }
     if ($("page-head")) { $("page-head").hidden = false; }
     setActiveNav("home");
     setPage(state.filterRoom || "\u5168\u90e8\u8bbe\u5907",
@@ -568,6 +575,257 @@
     if (devices) { devices.textContent = state.devices.length; }
   }
 
+  // ---------- 家庭：切换与管理 ----------
+  function updateHomeCount() {
+    var node = $("nav-home-count");
+    if (node) { node.textContent = state.homes.length; }
+  }
+
+  function loadHomes() {
+    return api("/api/homes").then(function (payload) {
+      state.homes = (payload && payload.homes) || [];
+      state.homeId = (payload && payload.current) || "";
+      updateHomeCount();
+      return payload;
+    });
+  }
+
+  function openHomes() {
+    state.current = null;
+    stopPolling();
+    window.history.replaceState(null, "", "/");
+    $("home-view").hidden = true;
+    $("detail-view").hidden = true;
+    if ($("scenes-view")) { $("scenes-view").hidden = true; }
+    if ($("messages-view")) { $("messages-view").hidden = true; }
+    if ($("homes-view")) { $("homes-view").hidden = false; }
+    if ($("page-head")) { $("page-head").hidden = false; }
+    setActiveNav("homes");
+    setPage("\u5bb6\u5ead", "\u6b63\u5728\u8bfb\u53d6\u2026");
+    showCardSkeleton($("homes-list"), 3);
+    if ($("homes-empty")) { $("homes-empty").hidden = true; }
+    var create = $("home-create-btn");
+    if (create) { create.disabled = true; }
+    loadHomes().then(function (payload) {
+      if (create) { create.disabled = !!(state.status && state.status.demo); }
+      renderHomes(payload);
+    }).catch(function (error) {
+      if ($("homes-list")) { $("homes-list").innerHTML = ""; }
+      if ($("homes-empty")) {
+        $("homes-empty").textContent = "\u5bb6\u5ead\u5217\u8868\u52a0\u8f7d\u5931\u8d25";
+        $("homes-empty").hidden = false;
+      }
+      if (create) { create.disabled = false; }
+      showFailure("\u5bb6\u5ead\u52a0\u8f7d\u5931\u8d25\uff1a", error);
+    });
+  }
+
+  function renderHomes(payload) {
+    state.homes = (payload && payload.homes) || [];
+    state.homeId = (payload && payload.current) || "";
+    updateHomeCount();
+    var host = $("homes-list");
+    if (!host) { return; }
+    host.innerHTML = "";
+    var homes = state.homes;
+    var demo = !!(state.status && state.status.demo);
+    var create = $("home-create-btn");
+    if (create) {
+      create.hidden = demo;
+      create.disabled = demo;
+    }
+    var empty = $("homes-empty");
+    if (!homes.length) {
+      if (empty) {
+        empty.textContent = "\u8fd8\u6ca1\u6709\u5bb6\u5ead";
+        empty.hidden = false;
+      }
+      setPage("\u5bb6\u5ead", "\u6682\u65e0\u5bb6\u5ead");
+      return;
+    }
+    if (empty) { empty.hidden = true; }
+    homes.forEach(function (home) { host.appendChild(homeCard(home)); });
+    var owned = homes.filter(function (home) { return home.is_owner; }).length;
+    setPage("\u5bb6\u5ead", homes.length + " \u4e2a\u5bb6\u5ead"
+            + (owned ? " \u00b7 \u81ea\u5efa " + owned + " \u4e2a" : ""));
+  }
+
+  function homeCard(home) {
+    var card = el("div", "home-card" + (home.current ? " current" : ""));
+    card.setAttribute("data-home-id", home.id || "");
+    var main = el("div", "home-card-main");
+    main.appendChild(el("div", "home-card-name",
+      home.name || home.id || "\u672a\u547d\u540d\u5bb6\u5ead"));
+    var bits = [(home.device_count || 0) + " \u53f0\u8bbe\u5907",
+                (home.room_count || 0) + " \u4e2a\u623f\u95f4"];
+    if (!home.is_owner) { bits.push("\u5171\u4eab\u5bb6\u5ead"); }
+    main.appendChild(el("div", "home-card-sub", bits.join(" \u00b7 ")));
+    card.appendChild(main);
+    var actions = el("div", "home-card-actions");
+    if (!home.current) {
+      var switchBtn = el("button", "ghost small", "\u5207\u6362");
+      switchBtn.type = "button";
+      switchBtn.addEventListener("click", function () {
+        switchHome(home.id, home.name);
+      });
+      actions.appendChild(switchBtn);
+    } else {
+      actions.appendChild(el("span", "pill small ok", "\u5f53\u524d"));
+    }
+    if (home.can_rename) {
+      var renameBtn = el("button", "ghost small", "\u91cd\u547d\u540d");
+      renameBtn.type = "button";
+      renameBtn.addEventListener("click", function () {
+        openHomeEdit("rename", home);
+      });
+      actions.appendChild(renameBtn);
+    }
+    if (home.can_delete) {
+      var delBtn = el("button", "ghost small danger", "\u5220\u9664");
+      delBtn.type = "button";
+      delBtn.addEventListener("click", function () { deleteHome(home); });
+      actions.appendChild(delBtn);
+    }
+    card.appendChild(actions);
+    return card;
+  }
+
+  function switchHome(homeId, name) {
+    if (!homeId || homeId === state.homeId) { return; }
+    postJSON("/api/home/select", { id: homeId }).then(function (result) {
+      if (!result.ok) {
+        toast("\u5207\u6362\u5931\u8d25\uff1a"
+              + (result.message || ("code " + result.code)));
+        return;
+      }
+      resetForHomeSwitch();
+      toast("\u5df2\u5207\u6362\u5230\u300c" + (name || "\u5bb6\u5ead") + "\u300d");
+      boot();
+    }).catch(function (error) { showFailure("\u5207\u6362\u5931\u8d25\uff1a", error); });
+  }
+
+  function resetForHomeSwitch() {
+    stopPolling();
+    state.current = null;
+    state.devices = [];
+    state.rooms = [];
+    state.home = "";
+    state.homeId = "";
+    state.homes = [];
+    state.filterRoom = "";
+    state.query = "";
+    state.scenes = null;
+    state.messages = null;
+    state.messageTypes = [];
+    state.messageUnread = 0;
+    state.messageType = "";
+    state.homeStatus = null;
+    state.tileUpdaters = {};
+    if ($("homes-view")) { $("homes-view").hidden = true; }
+    if ($("home-view")) { $("home-view").hidden = false; }
+    if ($("detail-view")) { $("detail-view").hidden = true; }
+    if ($("scenes-view")) { $("scenes-view").hidden = true; }
+    if ($("messages-view")) { $("messages-view").hidden = true; }
+    if ($("page-head")) { $("page-head").hidden = false; }
+    if ($("search-input")) { $("search-input").value = ""; }
+    setActiveNav("home");
+    ["nav-device-count", "nav-scene-count", "nav-message-count", "nav-status-count",
+     "nav-home-count"].forEach(function (id) {
+      var node = $(id);
+      if (node) { node.textContent = "0"; }
+    });
+  }
+
+  function openHomeEdit(mode, home) {
+    state.homeEdit = { mode: mode, id: home ? home.id : "",
+                       original: home ? (home.name || "") : "" };
+    $("home-edit-title").textContent = mode === "create"
+      ? "\u65b0\u5efa\u5bb6\u5ead" : "\u91cd\u547d\u540d\u5bb6\u5ead";
+    $("home-edit-save").textContent = mode === "create"
+      ? "\u521b\u5efa" : "\u4fdd\u5b58";
+    var input = $("home-edit-input");
+    input.value = mode === "create" ? "" : state.homeEdit.original;
+    input.disabled = false;
+    $("home-edit-save").disabled = false;
+    $("home-edit-msg").textContent = mode === "create"
+      ? "\u521b\u5efa\u540e\u4f1a\u81ea\u52a8\u751f\u6210\u5367\u5ba4\u548c\u5ba2\u5385\u4e24\u4e2a\u9ed8\u8ba4\u623f\u95f4\u3002"
+      : "\u6539\u540d\u4e0d\u5f71\u54cd\u5bb6\u5ead\u5185\u7684\u8bbe\u5907\u3001\u623f\u95f4\u548c\u573a\u666f\u3002";
+    $("home-edit-modal").hidden = false;
+    window.setTimeout(function () {
+      input.focus();
+      if (mode !== "create") { input.select(); }
+    }, 0);
+  }
+
+  function closeHomeEdit() {
+    $("home-edit-modal").hidden = true;
+    state.homeEdit = null;
+  }
+
+  function saveHomeEdit() {
+    var edit = state.homeEdit;
+    if (!edit) { return; }
+    var input = $("home-edit-input");
+    var name = (input.value || "").trim();
+    if (!name) {
+      $("home-edit-msg").textContent = "\u5bb6\u5ead\u540d\u4e0d\u80fd\u4e3a\u7a7a";
+      input.focus();
+      return;
+    }
+    if (edit.mode === "rename" && name === edit.original) {
+      closeHomeEdit();
+      return;
+    }
+    var button = $("home-edit-save");
+    button.disabled = true;
+    var path = edit.mode === "create" ? "/api/home/create" : "/api/home/rename";
+    var body = edit.mode === "create"
+      ? { name: name } : { id: edit.id, name: name };
+    postJSON(path, body).then(function (result) {
+      button.disabled = false;
+      if (!result.ok) {
+        $("home-edit-msg").textContent = result.message || ("code " + result.code);
+        return;
+      }
+      var wasCurrent = edit.mode === "rename" && edit.id === state.homeId;
+      closeHomeEdit();
+      toast(edit.mode === "create" ? "\u5bb6\u5ead\u5df2\u521b\u5efa" : "\u5bb6\u5ead\u5df2\u6539\u540d");
+      if (wasCurrent) {
+        $("home-name").textContent = name;
+        state.home = name;
+        state.scenes = null;
+      }
+      loadHomes().then(renderHomes);
+    }).catch(function (error) {
+      button.disabled = false;
+      showFailure("\u4fdd\u5b58\u5931\u8d25\uff1a", error);
+    });
+  }
+
+  function deleteHome(home) {
+    if (!home || !home.id) { return; }
+    if (!window.confirm("\u5220\u9664\u5bb6\u5ead\u300c" + (home.name || home.id)
+        + "\u300d\uff1f\n\n\u8be5\u5bb6\u5ead\u7684\u623f\u95f4\u3001\u573a\u666f\u548c"
+        + "\u8ba1\u65f6\u4f1a\u4e00\u5e76\u5220\u9664\uff0c\u5bb6\u5ead\u5185\u7684\u8bbe"
+        + "\u5907\u4f1a\u4ece\u8be5\u5bb6\u5ead\u79fb\u9664\uff1b\u6b64\u64cd\u4f5c"
+        + "\u4e0d\u53ef\u6062\u590d\u3002")) { return; }
+    postJSON("/api/home/delete", { id: home.id }).then(function (result) {
+      if (!result.ok) {
+        toast("\u5220\u9664\u5931\u8d25\uff1a"
+              + (result.message || ("code " + result.code)));
+        return;
+      }
+      var wasCurrent = home.id === state.homeId;
+      toast("\u5df2\u5220\u9664\u5bb6\u5ead");
+      if (wasCurrent) {
+        resetForHomeSwitch();
+        boot();
+      } else {
+        loadHomes().then(renderHomes);
+      }
+    }).catch(function (error) { showFailure("\u5220\u9664\u5931\u8d25\uff1a", error); });
+  }
+
   // 侧栏的场景数与未读数：不进去也要准，所以启动时各取一次（服务端有缓存）
   // 未读数轮询：没有长连接，就每 45 秒问一次（页面不可见时跳过）
   var unreadTimer = null;
@@ -706,6 +964,7 @@
     $("home-view").hidden = true;
     $("detail-view").hidden = true;
     if ($("scenes-view")) { $("scenes-view").hidden = true; }
+    if ($("homes-view")) { $("homes-view").hidden = true; }
     $("messages-view").hidden = false;
     if ($("page-head")) { $("page-head").hidden = false; }
     stopPolling();
@@ -745,10 +1004,77 @@
       ? "\u8fd9\u4e2a\u7c7b\u578b\u4e0b\u6ca1\u6709\u6d88\u606f"
       : "\u8fd8\u6ca1\u6709\u6d88\u606f\uff1b\u8bbe\u5907\u5b8c\u6210\u4efb\u52a1\u3001"
         + "\u573a\u666f\u6267\u884c\u5931\u8d25\u65f6\u4f1a\u51fa\u73b0\u5728\u8fd9\u91cc";
-    setPage("\u6d88\u606f", messages.length + " \u6761\u6700\u8fd1\u6d88\u606f"
-            + (state.messageUnread ? " \u00b7 " + state.messageUnread
-                                     + " \u6761\u672a\u8bfb" : ""));
-    messages.forEach(function (item) { host.appendChild(messageRow(item)); });
+    var groups = groupMessages(messages);
+    var homeGroups = groups.filter(function (group) {
+      return group.key !== "__other__";
+    }).length;
+    var bits = [messages.length + " \u6761\u6700\u8fd1\u6d88\u606f"];
+    if (homeGroups) { bits.push(homeGroups + " \u4e2a\u5bb6\u5ead"); }
+    if (state.messageUnread) { bits.push(state.messageUnread + " \u6761\u672a\u8bfb"); }
+    setPage("\u6d88\u606f", bits.join(" \u00b7 "));
+    groups.forEach(function (group) {
+      var section = el("div", "message-home-group");
+      var head = el("div", "message-home-head");
+      head.appendChild(el("span", "message-home-name", group.name));
+      var unread = group.messages.filter(function (item) {
+        return item.is_new;
+      }).length;
+      head.appendChild(el("span", "meta", group.messages.length + " \u6761"
+        + (unread ? " \u00b7 " + unread + " \u6761\u672a\u8bfb" : "")));
+      section.appendChild(head);
+      group.messages.forEach(function (item) {
+        section.appendChild(messageRow(item));
+      });
+      host.appendChild(section);
+    });
+  }
+
+  function groupMessages(messages) {
+    var position = {};
+    var next = 0;
+    (state.homes || []).forEach(function (home) {
+      if (home.current) { position[String(home.id)] = -1; }
+    });
+    (state.homes || []).forEach(function (home) {
+      if (!home.current) { position[String(home.id)] = next; next += 1; }
+    });
+    var groups = [];
+    var byKey = {};
+    messages.forEach(function (item) {
+      var key = item.home_id ? String(item.home_id) : "__other__";
+      var group = byKey[key];
+      if (!group) {
+        group = { key: key, name: "", messages: [] };
+        byKey[key] = group;
+        groups.push(group);
+      }
+      if (!group.name && item.home_name) { group.name = item.home_name; }
+      group.messages.push(item);
+    });
+    groups.forEach(function (group) {
+      if (group.name) { return; }
+      if (group.key === "__other__") {
+        group.name = "\u7cfb\u7edf\u901a\u77e5";
+        return;
+      }
+      for (var i = 0; i < (state.homes || []).length; i += 1) {
+        if (String(state.homes[i].id) === group.key) {
+          group.name = state.homes[i].name || state.homes[i].id;
+          return;
+        }
+      }
+      group.name = "\u672a\u547d\u540d\u5bb6\u5ead";
+    });
+    groups.sort(function (a, b) {
+      var ai = Object.prototype.hasOwnProperty.call(position, a.key)
+        ? position[a.key] : 100000;
+      var bi = Object.prototype.hasOwnProperty.call(position, b.key)
+        ? position[b.key] : 100000;
+      if (a.key === "__other__") { ai = 200000; }
+      if (b.key === "__other__") { bi = 200000; }
+      return ai - bi;
+    });
+    return groups;
   }
 
   // 类型筛选：全部 / 设备消息 / 场景通知……
@@ -868,22 +1194,6 @@
     }).catch(function (error) { showFailure("\u6539\u540d\u5931\u8d25\uff1a", error); });
   }
 
-  function renameHome() {
-    var current = $("home-name").textContent;
-    var name = window.prompt("\u5bb6\u5ead\u540d\u79f0", current);
-    if (name === null) { return; }
-    name = name.trim();
-    if (!name || name === current) { return; }
-    postJSON("/api/home/rename", { name: name }).then(function (result) {
-      if (!result.ok) {
-        toast("\u6539\u540d\u5931\u8d25\uff1a" + (result.message || ("code " + result.code)));
-        return;
-      }
-      $("home-name").textContent = name;
-      toast("\u5bb6\u5ead\u5df2\u6539\u540d");
-    }).catch(function (error) { showFailure("\u6539\u540d\u5931\u8d25\uff1a", error); });
-  }
-
   // 下次执行：精确、工作日估算、节假日不可算 三种情况要分开说
   function nextRunText(trigger) {
     var status = trigger.next_run_status || (trigger.next_run_approx
@@ -930,6 +1240,7 @@
     $("home-view").hidden = true;
     $("detail-view").hidden = true;
     if ($("messages-view")) { $("messages-view").hidden = true; }
+    if ($("homes-view")) { $("homes-view").hidden = true; }
     $("scenes-view").hidden = false;
     if ($("page-head")) { $("page-head").hidden = false; }
     stopPolling();
@@ -1861,6 +2172,7 @@
       $("home-view").hidden = true;
       if ($("scenes-view")) { $("scenes-view").hidden = true; }
       if ($("messages-view")) { $("messages-view").hidden = true; }
+      if ($("homes-view")) { $("homes-view").hidden = true; }
       $("detail-view").hidden = false;
       // 详情条已经有返回/名称/在线态，顶部标题栏再显示一次就是重复
       if ($("page-head")) { $("page-head").hidden = true; }
@@ -3028,6 +3340,12 @@
       return;
     }
 
+    // 深链接：/?view=homes 直接打开「家庭」管理页
+    if (/[?&]view=homes/.test(window.location.search)) {
+      window.setTimeout(openHomes, 200);
+      return;
+    }
+
     // 深链接：/?view=scenes 打开场景页（?newtimer=1 顺带开弹窗）、/?view=messages 打开消息
     if (/[?&]view=messages/.test(window.location.search)) {
       window.setTimeout(openMessages, 200);
@@ -3075,6 +3393,7 @@
       item.addEventListener("click", function () {
         var which = item.getAttribute("data-nav");
         if (which === "home") { goHome(); }
+        else if (which === "homes") { openHomes(); }
         else if (which === "scenes") { openScenes(); }
         else if (which === "messages") { openMessages(); }
         else if (which === "status") { openStatus(); }
@@ -3097,10 +3416,21 @@
     });
     $("message-read-btn") && $("message-read-btn").addEventListener("click", markRead);
     if ($("home-name")) {
-    $("home-name").title = "\u70b9\u51fb\u6539\u5bb6\u5ead\u540d";
-    $("home-name").style.cursor = "pointer";
-    $("home-name").addEventListener("click", renameHome);
+      $("home-name").title = "\u7ba1\u7406\u5bb6\u5ead";
+      $("home-name").style.cursor = "pointer";
+      $("home-name").addEventListener("click", openHomes);
     }
+    $("home-create-btn") && $("home-create-btn").addEventListener("click", function () {
+      if (!(state.status && state.status.demo)) { openHomeEdit("create", null); }
+    });
+    $("home-edit-cancel") && $("home-edit-cancel").addEventListener("click", closeHomeEdit);
+    $("home-edit-save") && $("home-edit-save").addEventListener("click", saveHomeEdit);
+    $("home-edit-input") && $("home-edit-input").addEventListener("keydown", function (event) {
+      if (event.key === "Enter") { event.preventDefault(); saveHomeEdit(); }
+    });
+    $("home-edit-modal") && $("home-edit-modal").addEventListener("click", function (event) {
+      if (event.target === $("home-edit-modal")) { closeHomeEdit(); }
+    });
     $("timer-cancel") && $("timer-cancel").addEventListener("click", closeTimerDialog);
     $("timer-create") && $("timer-create").addEventListener("click", createTimer);
     $("timer-device") && $("timer-device").addEventListener("change", fillTimerTargets);
@@ -3207,7 +3537,7 @@
   // 关掉最上层的弹窗；没有可关的就返回 false（交给调用方决定下一步）
   function closeTopLayer() {
     var modals = ["error-modal", "login-modal", "timer-modal", "status-modal",
-                  "account-modal"];
+                  "home-edit-modal", "account-modal"];
     for (var i = 0; i < modals.length; i += 1) {
       var modal = $(modals[i]);
       if (modal && !modal.hidden) { modal.hidden = true; return true; }

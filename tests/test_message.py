@@ -184,5 +184,56 @@ class TestCloudProviderMessages(unittest.TestCase):
                          {"messages": [], "types": [], "unread": 0})
 
 
+class GroupedMessageClient(StubClient):
+    def __init__(self):
+        StubClient.__init__(self)
+        self.read_calls = []
+
+    def messages(self, timestamp=None, limit=30):
+        return {"messages": [
+            {"msg_id": 1, "type": 6, "title": "a", "did": "d1",
+             "ctime": 2, "is_new": 1,
+             "params": {"body": {"home_id": 100, "owner_uid": 7,
+                                 "homeRoomExtra": {"homeName": "A"}}}},
+            {"msg_id": 2, "type": 6, "title": "b", "did": "d2",
+             "ctime": 1, "is_new": 0,
+             "params": {"body": {"home_id": 200, "owner_uid": 8,
+                                 "homeRoomExtra": {"homeName": "B"}}}},
+        ]}
+
+    def homes(self):
+        return {"homelist": [
+            {"id": "100", "name": "A", "uid": 7, "dids": ["d1"]},
+            {"id": "200", "name": "B", "uid": 8, "dids": ["d2"]},
+        ]}
+
+    def mark_messages_read(self, dids, home_id=0, home_owner=0):
+        self.read_calls.append((list(dids), home_id, home_owner))
+        return True
+
+
+class TestHomeMessageGrouping(unittest.TestCase):
+    def test_normalise_reads_home_from_params_body(self):
+        data = message.normalise({"messages": [
+            {"msg_id": 1, "type": 6, "title": "x", "did": "d1",
+             "ctime": 2, "params": {"body": {
+                 "home_id": 100, "owner_uid": 7,
+                 "homeRoomExtra": {"homeName": "A"}}}},
+        ]})
+        item = data["messages"][0]
+        self.assertEqual(item["home_id"], "100")
+        self.assertEqual(item["home_name"], "A")
+        self.assertEqual(item["home_owner"], 7)
+
+    def test_mark_read_groups_devices_by_home(self):
+        client = GroupedMessageClient()
+        provider = web_server.CloudProvider(None, client=client)
+        result = provider.mark_messages_read()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["marked"], 2)
+        self.assertEqual(sorted(client.read_calls),
+                         [(["d1"], "100", 7), (["d2"], "200", 8)])
+
+
 if __name__ == "__main__":
     unittest.main()
