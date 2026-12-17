@@ -222,5 +222,25 @@ class StateReadPolicyTests(unittest.TestCase):
         self.assertEqual(client.calls, [])
 
 
+class FrontendRefreshPolicyTests(unittest.TestCase):
+    def test_event_first_and_visible_only_low_frequency_fallback(self):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        path = os.path.join(root, "mihome_pc", "static", "app.js")
+        with open(path, encoding="utf-8") as handle:
+            source = handle.read()
+        start = source.index("function startPolling()")
+        poll = source[start:source.index("function stopPolling()", start)]
+        self.assertIn("document.hidden", poll)
+        self.assertIn("}, 10000);", poll)
+        self.assertNotIn("}, 5000);", poll)
+        opening = source[source.index("function openDevice(did)"):
+                          source.index("function goHome()")]
+        self.assertIn("refreshOnce(did);", opening,
+                      "opening a device is an explicit refresh event")
+        fast = source[source.index("function fastPoll(view)"):
+                      source.index("function refreshOnce(did)")]
+        self.assertIn("if (document.hidden) { return; }", fast)
+
+
 if __name__ == "__main__":
     unittest.main()

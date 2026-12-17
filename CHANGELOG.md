@@ -65,10 +65,10 @@
 
 ### 4. 验证与兼容性
 
-* **原 637 条测试一条未改全部通过**；新增内核/路由所有权 10 条 + rc.2 协议/状态策略 17 条 → 全量
-**664 tests OK (skipped=4)**。
-* 同一份 664 测试在 **真实 CPython 3.8.10 x86（32-bit）与 x64（64-bit）** 的内嵌解释器下各跑通过
-  （x64 52.3s / x86 52.5s，均为 OK, skipped=4）；`node --check app.js`、`git diff --check` 通过。
+* **原 637 条测试一条未改全部通过**；新增内核/路由所有权 10 条 + rc.2 协议/状态策略 18 条 → 全量
+**665 tests OK (skipped=4)**。
+* 同一份 665 测试在 **真实 CPython 3.8.10 x86（32-bit）与 x64（64-bit）** 的内嵌解释器下各跑通过
+  （x64 52.6s / x86 52.9s，均为 OK, skipped=4）；`node --check app.js`、`git diff --check` 通过。
   `ruff check .`（target py38）全通过。
 * 四件产物已重建并通过 `verify_deb.py` / `verify_distribution.py`；win32/win64 用自带真实 3.8.10 在
   Win11 宿主上以隔离 Demo 冒烟：`/api/status` demo、`/api/devices` 6 台、`/api/meta` 0.8.0-rc.2、
@@ -96,8 +96,11 @@
 * 修复后（同一真实账号，源 Provider 实测）：空调 view 0.745 / 0.505s，状态 74 / 72 条；洗碗机 0.170s
   20 条；饮水机 1.294s 17 条；空调同值写入 `set_property` 0.495s，回 code 0 且状态保持；`/api/states`
   全量 2.201s（冷缓存，含 spec 装载），热单批 0.984s，11 台在线设备均有非空状态。
-* 新增 4 条状态读取策略/不阻塞 presence/缓存优先 view 的回归测试；全量 664 tests 在 CPython 3.12、真实 3.8.10 x64/x86
+* 新增 5 条状态读取策略/不阻塞 presence/缓存优先 view/前端刷新策略的回归测试；全量 665 tests 在 CPython 3.12、真实 3.8.10 x64/x86
   均通过。接口字段/旧测试不变，用户设备只做了同值写入（24℃ 写回 24℃，无可见变化）。
+* 后续按用户确认把刷新改为**事件驱动为主**：打开设备先缓存渲染再异步 ds1 刷新；写入成功立即采用
+  返回状态、1.2s×6 短窗确认；窗口 focus / visibilitychange 刷新；固定兜底从 5s 降为**仅页面可见时
+  10s**，`document.hidden` 时暂停，fastPoll 隐藏时也跳过。隐藏期间不发云端读取，切回可见即补刷。
 
 ---
 

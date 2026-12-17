@@ -2547,6 +2547,9 @@
         window.history.replaceState(null, "", "/?did=" + encodeURIComponent(did));
       }
       startPolling();
+      // Opening a device is an explicit refresh event.  Render from cache
+      // first (instant), then update the values when the quick ds1 reply lands.
+      if (state.status && !state.status.demo) { refreshOnce(did); }
     }).catch(function (error) {
       showFailure("打开设备失败：", error);
     });
@@ -3780,6 +3783,7 @@
         if (state.fastPollTimer === timer) { state.fastPollTimer = null; }
         return;
       }
+      if (document.hidden) { return; }
       refreshOnce(view.did);
     }, 1200);
     state.fastPollTimer = timer;
@@ -3813,9 +3817,13 @@
     stopPolling();
     if (!state.status || state.status.demo) { return; }
     state.pollTimer = window.setInterval(function () {
-      if (!state.current || state.interacting) { return; }
+      // Event-driven first (open/write/focus/visibility); this is only a
+      // low-frequency safety net while the tab is actually visible.  When
+      // hidden, do no cloud reads; focus/visibilitychange will refresh once
+      // when the page comes back.
+      if (document.hidden || !state.current || state.interacting) { return; }
       refreshOnce();
-    }, 5000);
+    }, 10000);
   }
 
   function stopPolling() {
@@ -4145,7 +4153,7 @@
       head.classList.toggle("is-stuck", window.scrollY > 8);
     }, { passive: true });
 
-    // 切回窗口时立刻同步一次：轮询 5 秒一次，回来时往往已经过期了。
+    // 切回窗口时立刻同步一次：兜底轮询是 10 秒一次，回来时往往已经过期了。
     // 也顺手核对账号身份：在手机上扫码/退出之后切回来，演示模式与账号数据
     // 的切换必须立刻反映到界面，不能等用户手动刷新。
     function onWake() {
