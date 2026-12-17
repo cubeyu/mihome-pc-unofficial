@@ -16,7 +16,7 @@
 Windows（Windows 7 SP1 起）与 Linux 上的米家设备控制端：**纯标准库 Python + 手写网页 UI**，
 不需要装任何第三方 Python 包，也不依赖 Electron。项目聚焦官方客户端未覆盖的 PC 使用场景。
 
-> 当前版本 **0.8.0-rc.2**（本地验收版，尚未推送远端）。变更明细见 [CHANGELOG.md](CHANGELOG.md)，
+> 当前版本 **0.8.0-rc.2**（已发布候选）。变更明细见 [CHANGELOG.md](CHANGELOG.md)，
 > 插件化内核见 [docs/06-插件化内核.md](docs/06-插件化内核.md)，功能对照见
 > [docs/04-功能对照.md](docs/04-功能对照.md)，逆向笔记在 [docs/reverse/](docs/reverse/)。
 
@@ -58,8 +58,10 @@ Windows（Windows 7 SP1 起）与 Linux 上的米家设备控制端：**纯标�
 
 ## 下载与安装
 
-**0.8.0-rc.2 为本地验收重建版，等用户验收后再推送**；本轮四件产物放在
-`E:\MiHome-PC\20-产物\版本\0.8.0-rc.2\`，源码改动只提交到本地分支。上一公开候选仍可从
+**最新版从这里下载** —— [Releases · v0.8.0-rc.2](https://github.com/shallow-seek-nothing/mihome-pc-unofficial/releases/tag/v0.8.0-rc.2)
+
+四件产物与 SHA-256 同步归档在发布页；本机验收副本保留在
+`E:\MiHome-PC\20-产物\版本\0.8.0-rc.2\`。上一公开候选仍可从
 [Releases · v0.8.0-rc.1](https://github.com/shallow-seek-nothing/mihome-pc-unofficial/releases/tag/v0.8.0-rc.1) 获取。
 
 | 平台 | 文件 | 怎么用 |
@@ -118,7 +120,7 @@ python -m mihome_pc serve        # 未登录时是演示数据
   不吊销 `passToken`，手机上的米家 App 不受影响；退出后立刻回到演示模式。
 * 0.7.36 及以前的**新装用户**扫码后仍停在演示模式（issue #1：进程只在启动时读一次凭据），
   那条「手动刷新一次」的土办法其实只有重启才起作用。0.7.37 已修，升级即可。
-* 0.8.0-rc.2 是插件化新地基的本地验收版：拆出 8 个内置能力插件与无业务依赖的内核，保留原全部功能，
+* 0.8.0-rc.2 是插件化新地基的候选版：拆出 8 个内置能力插件与无业务依赖的内核，保留原全部功能，
   接入 11.10.703 的实测协议修正，并做了界面重做；旧 637 条测试不改，另增内核/路由/协议测试。详见
   [CHANGELOG.md](CHANGELOG.md) 与 [docs/06-插件化内核.md](docs/06-插件化内核.md)。
   验收反馈的“进设备慢、空调状态空、控制不跟手”已定位修复：日常状态读取恢复 ds1 快缓存（ds2 仅保留
@@ -311,7 +313,7 @@ python packaging\check_release.py      # 发版前一致性检查（版本/产�
 * [docs/03-现状与待办.md](docs/03-现状与待办.md) —— 当前状态与下一步
 * [docs/04-功能对照.md](docs/04-功能对照.md) —— 对照米家 App 的功能矩阵
 * [docs/06-插件化内核.md](docs/06-插件化内核.md) —— 0.8.0-rc.2 的插件契约、内置插件与重构边界
-* [docs/07-0.8.0-rc.2-验收报告.md](docs/07-0.8.0-rc.2-验收报告.md) —— 本轮验收证据、兼容性结果与本地验收步骤
+* [docs/07-0.8.0-rc.2-验收报告.md](docs/07-0.8.0-rc.2-验收报告.md) —— 本轮验收证据、兼容性结果与发布记录
 * [docs/win7-sp1-compatibility.md](docs/win7-sp1-compatibility.md) —— Win7 SP1 x64／x86 实测结论、前置条件与未验证边界
 * [docs/reverse/](docs/reverse/) —— 协议、spec、插件、局域网四层逆向笔记
 * [packaging/README.md](packaging/README.md) —— 三个平台的打包细节与坑
