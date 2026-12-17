@@ -3768,29 +3768,45 @@
   // ---------- 轮询 ----------
   // 刚写完状态后密集刷几次，置灰立刻跟上，不忆等 5 秒
   function fastPoll(view) {
+    if (state.fastPollTimer) {
+      window.clearInterval(state.fastPollTimer);
+      state.fastPollTimer = null;
+    }
     var rounds = 0;
     var timer = window.setInterval(function () {
       rounds += 1;
       if (rounds > 6 || !state.current || state.current.did !== view.did) {
         window.clearInterval(timer);
+        if (state.fastPollTimer === timer) { state.fastPollTimer = null; }
         return;
       }
-      postJSON("/api/refresh", { did: view.did }).then(function (result) {
-        if (result.state) { applyState(view, result.state); }
-      }).catch(function () { /* 忽略瞬时失败 */ });
+      refreshOnce(view.did);
     }, 1200);
+    state.fastPollTimer = timer;
   }
 
   // 拉一次当前设备状态；轮询和「窗口重新获得焦点」都走这里
   function refreshOnce(did) {
     var target = did || (state.current && state.current.did);
     if (!target) { return Promise.resolve(); }
-    return postJSON("/api/refresh", { did: target }).then(function (result) {
+    // A slow cloud reply must not stack six poll requests behind it.  Keep
+    // at most one request per device in flight; the next interval retries.
+    state.refreshPending = state.refreshPending || {};
+    var key = String(target);
+    if (state.refreshPending[key]) { return state.refreshPending[key]; }
+    var pending = postJSON("/api/refresh", { did: target }).then(function (result) {
       if (!state.current || state.current.did !== target || !result.state) {
         return;
       }
       applyState(state.current, result.state);
     }).catch(function () { /* 轮询失败静默 */ });
+    state.refreshPending[key] = pending;
+    pending.then(function () {
+      if (state.refreshPending && state.refreshPending[key] === pending) {
+        delete state.refreshPending[key];
+      }
+    });
+    return pending;
   }
 
   function startPolling() {

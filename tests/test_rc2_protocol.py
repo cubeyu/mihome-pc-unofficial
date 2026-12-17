@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from mihome_pc.web import server as web_server  # noqa: E402
 from mihome_pc.xiaomi import appconfig, auth, cloud, plugin, sign  # noqa: E402
+from test_device_info import StubClient  # noqa: E402
 
 
 class CredentialSidTests(unittest.TestCase):
@@ -144,6 +145,81 @@ class AppConfigRequestTests(unittest.TestCase):
         self.assertEqual(auth.SID_MIHOME, "xiaomiio")
         self.assertEqual(auth.QrLogin().sid, "xiaomiio")
         self.assertEqual(auth.QrLogin(sid=auth.SID_CN).sid, "mijia")
+
+
+class StateReadPolicyTests(unittest.TestCase):
+    """Actual CN acceptance exposed the cost of datasource=2 polling.
+
+    11.10.703 semantics: ds=2 waits for the device; AC/dishwasher/pet-waterer
+    answered -704083036 (Connect device timeout) after ~6s.  ds=1 returned
+    their cached state in 0.2-0.9s.  Routine reads must use ds=1; ds=2 stays
+    opt-in for explicit probes.
+    """
+
+    class _Client:
+        def __init__(self):
+            self.calls = []
+
+        def props(self, items, datasource=1):
+            self.calls.append((list(items), datasource))
+            return [{"did": "d", "siid": 2, "piid": 1,
+                     "code": 0, "value": True}]
+
+    class _View:
+        def poll_items(self):
+            return [("d", 2, 1)]
+
+    def test_refresh_state_uses_fast_cache_datasource(self):
+        client = self._Client()
+        provider = web_server.CloudProvider(None, client=client)
+        provider._views["d"] = self._View()
+        state = provider.refresh_state("d")
+        self.assertEqual(state, {"2.1": True})
+        self.assertEqual(client.calls[0][1], 1)
+
+    def test_refresh_states_uses_fast_cache_datasource(self):
+        client = self._Client()
+        provider = web_server.CloudProvider(None, client=client)
+        provider._views["d"] = self._View()
+        with mock.patch.object(provider, "_home_device_records",
+                               return_value=[{"did": "d"}]):
+            result = provider.refresh_states()
+        self.assertEqual(result["d"]["state"], {"2.1": True})
+        self.assertEqual(client.calls[0][1], 1)
+
+    def test_device_info_does_not_block_on_tcp_presence(self):
+        class LocalStub(StubClient):
+            def devices(self, home_id=None, start_did=None, limit=200):
+                payload = super().devices(home_id, start_did, limit)
+                payload["list"][0]["localip"] = "192.0.2.10"
+                return payload
+
+        provider = web_server.CloudProvider(None, client=LocalStub())
+        with mock.patch.object(provider, "presence",
+                               side_effect=AssertionError("must not probe")):
+            info = provider.device_info("d1")
+        self.assertFalse(info["presence"]["checked"])
+        self.assertEqual(info["presence"]["ip"], "192.0.2.10")
+
+    def test_clicking_a_device_uses_already_cached_state(self):
+        class RichView:
+            did = "d"
+            model = "m"
+            remote = None
+
+            def poll_items(self):
+                return [("d", 2, 1)]
+
+            def to_dict(self):
+                return {"did": "d", "groups": [], "status_list": []}
+
+        client = self._Client()
+        provider = web_server.CloudProvider(None, client=client)
+        provider._views["d"] = RichView()
+        provider._states["d"] = {(2, 1): True}
+        payload = provider.view("d")
+        self.assertEqual(payload["state"], {"2.1": True})
+        self.assertEqual(client.calls, [])
 
 
 if __name__ == "__main__":

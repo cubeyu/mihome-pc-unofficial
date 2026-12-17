@@ -1483,7 +1483,13 @@ class CloudProvider(Provider):
                 info[name] = item.get("value")
         seen = self.state_seen(did) or {}
         token = str(record.get("token") or "")
-        presence = self.presence(did)
+        # /api/presence is an explicit, on-demand TCP probe (used after a TV
+        # wake-up).  It must not run inside the device-info request: on a
+        # real account an unreachable LAN address cost four 0.7s timeouts
+        # (~3s) every time a device page opened, while the info card does not
+        # render this field.  Keep the response shape but do not block on it.
+        localip_value = record.get("localip") or ""
+        presence = {"reachable": None, "ip": localip_value, "checked": False}
         return {
             "did": str(did),
             "name": record.get("name") or "",
@@ -2171,10 +2177,14 @@ class CloudProvider(Provider):
 
     def view(self, did, refresh=True):
         view = self._ensure_view(did)
-        # Pull fresh values so the availability rules can be applied; without
-        # this the UI would receive rules but no per-control `blocked` map.
-        # a read failure must not hide the device
-        if refresh:
+        # Only pull fresh values when this device has no cached state yet.
+        # /api/states has normally filled every online device's state before
+        # the card is clicked; blocking every click on another prop/get made
+        # the detail view wait for the cloud (several seconds on a slow link)
+        # even though it already had the data to render.  The detail page's
+        # 5s poll (/api/refresh) still updates values in the background.
+        # A read failure must not hide the device.
+        if refresh and not self._states.get(did):
             with contextlib.suppress(Exception):
                 self.refresh_state(did)
         payload = view.to_dict()
@@ -2248,12 +2258,14 @@ class CloudProvider(Provider):
         items = view.poll_items()
         if not items:
             return {}
-        # datasource=2 asks the gateway for the current device state instead
-        # of a cached value.  Live 2026-12-17: while a BLE lamp was offline,
-        # datasource=1 returned cached code 0/value true, datasource=2 returned
-        # -704042011 ("Device is offline").  Older client doubles accept the
-        # keyword too, so this stays compatible with the rc.1 tests.
-        payload = self.client.props(items, datasource=2)
+        # Routine UI reads use datasource=1 (fast cloud cache).  rc.2 first
+        # switched this to datasource=2, but the live acceptance run showed
+        # why that cannot be the default: the gateway waits for the device
+        # round-trip and AC/dishwasher/pet-waterer returned -704083036
+        # ("Connect device timeout") after ~6s for every property, leaving the
+        # cards empty.  datasource=2 remains available for explicit probes
+        # (see CloudClient.props), while display/polling must stay responsive.
+        payload = self.client.props(items, datasource=1)
         self._apply_state_records(payload, default_did=did)
         return self._state_dict(did)
 
@@ -2284,7 +2296,7 @@ class CloudProvider(Provider):
         for start in range(0, len(items), self.STATE_BATCH_ITEMS):
             chunk = items[start:start + self.STATE_BATCH_ITEMS]
             try:
-                payload = self.client.props(chunk, datasource=2)
+                payload = self.client.props(chunk, datasource=1)
             except Exception as exc:               # noqa: BLE001
                 log_line("batch state refresh failed (%d items): %s: %s"
                          % (len(chunk), type(exc).__name__, exc), "warning")

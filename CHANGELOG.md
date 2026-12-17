@@ -34,17 +34,18 @@
 * 新增 36 条 `core.` 子域路径路由（仅在真实 `api.mijia.tech` 生产基址且 `mijia` 会话下重写；假网关和
   显式 URL 不重写）。旧 `api.io.mi.com` 回退仅适用于旧会话，不把同一个 `mijia` token 换主机会不会掉
   身份当作“死主机”。
-* Provider 的 `refresh_state` / `refresh_states` 显式用 **`datasource=2`** 读取当前状态。实测：
-  BLE 灯离线时 datasource=2 返回 `-704042011`（APK 文案 Device is offline），旧 datasource=1 只返回缓存
-  code 0/true；上线后 datasource=2 返回真实值。低层 `CloudClient.props()` 默认仍 1，旧的显式调用/
-  测试不受影响。
+* Provider 的日常刷新 `refresh_state` / `refresh_states` 用 **`datasource=1`**（快速云端缓存）；
+  `CloudClient.props(datasource=2)` 保留为显式探测能力。初版曾把日常刷新改成 ds2，随后真机验收发现
+  空调/洗碗机/饮水机会连续 6s 返回 `-704083036`（Connect device timeout）、状态全空，已在下方
+  “验收反馈修复”中改回 ds1；离线灯上 ds2 的 `-704042011`（Device is offline）证据仍成立，但不适合
+  作为全设备轮询来源。
 * `plugin.fetch_plugin_info` 使用 11.10.703 新请求字段：`latest_req.api_version=10120`、
   `app_platform=Android`、`region=CN`；`backup_req.api_level=111`、`app_platform=phone`；先取
   `latest_info` 再取 `backup_info`。实测同一盏灯的 `latest_info` 有 RN 插件而 backup 的 plugin_id=0，
   不能只看旧分支。`fetch_action_config` 默认 CN 主机也改为 `api.mijia.tech`。
 * `appconfig` 仍用 `lang` 字段（实测 `language` 返回 -8 `no lang set`）。
-* `prop/set` 的 code 0/1 成功判定原本已正确；本轮实测确认设备写成功确实回 code 1，并保留了
-  “写后用 datasource=2 回读”的约束。
+* `prop/set` 的 code 0/1 成功判定原本已正确；本轮实测灯写成功回 code 1、空调同值写入回 code 0。
+  写入结果先更新本地状态；后续状态刷新用 ds1，避免把 UI 卡在设备回读超时上。
 
 未在线实测的分支（`rqe` 明文+HMAC、RC4 现网接受度、旧主机+`xiaomiio`、场景/定时写、插件下载执行、
 本地中枢/OTU/BLE）不凭静态推断强开；README 保留边界。
@@ -64,10 +65,10 @@
 
 ### 4. 验证与兼容性
 
-* **原 637 条测试一条未改全部通过**；新增内核/路由所有权 10 条 + rc.2 协议 13 条 → 全量
-**660 tests OK (skipped=4)**。
-* 同一份 660 测试在 **真实 CPython 3.8.10 x86（32-bit）与 x64（64-bit）** 的内嵌解释器下各跑通过
-  （x64 52.5s / x86 52.8s，均为 OK, skipped=4）；`node --check app.js`、`git diff --check` 通过。
+* **原 637 条测试一条未改全部通过**；新增内核/路由所有权 10 条 + rc.2 协议/状态策略 17 条 → 全量
+**664 tests OK (skipped=4)**。
+* 同一份 664 测试在 **真实 CPython 3.8.10 x86（32-bit）与 x64（64-bit）** 的内嵌解释器下各跑通过
+  （x64 52.3s / x86 52.5s，均为 OK, skipped=4）；`node --check app.js`、`git diff --check` 通过。
   `ruff check .`（target py38）全通过。
 * 四件产物已重建并通过 `verify_deb.py` / `verify_distribution.py`；win32/win64 用自带真实 3.8.10 在
   Win11 宿主上以隔离 Demo 冒烟：`/api/status` demo、`/api/devices` 6 台、`/api/meta` 0.8.0-rc.2、
@@ -77,6 +78,26 @@
   合法镜像/VM 到位后复核。Linux 产物通过结构检查，但本机无 Linux/WSL 可做运行时实测；纯标准库、
   真 3.8.10 双架构全测与静态结构是本轮可给的最强证据。
 * 全部改动/测试/产物只留本地（分支 `rebuild/0.8.0-rc.2`，不 push、不发布）；待用户验收后再谈合并/发布。
+
+### 5. 验收反馈修复：真机“点进设备慢 / 空调读不到状态 / 操作卡”
+
+用户在本机安装并登录自有 CN 账号后反馈：进入设备要等、两台空调等状态为空、操作不跟手。只读实测
+定位到 **rc.2 初版把日常状态刷新改成 `datasource=2` 是直接根因**：
+
+* 对空调 `xiaomi.aircondition.m16` / `xiaomi.airc.h51h00`、洗碗机、饮水机的 ds2 请求，每个约 4.3–6.1s，
+  全部属性返回 `-704083036`（APK 翻译 Connect device timeout），状态为 0 条；同设备 `datasource=1`
+  只用 0.17–0.87s 就返回 72–74 条缓存状态。`/api/device` 对两台空调分别耗时 6.295 / 6.077s，
+  `/api/states` 6.256s，而写入后的轮询与 500ms 重开又不断重复这条慢路径。
+* `/api/device/info` 每次还同步做 4×0.7s 的局域网 TCP `presence` 探测（实测 3.03s），而前端信息卡并不
+  渲染该字段；已从 info 热路径移除，`/api/presence` 的显式探测接口不变。
+* 修复：Provider 日常 `refresh_state(s)` 改回 `datasource=1`；ds2 仅作显式探测保留；`device_info` 不再
+  阻塞在 TCP 探测；`view()` 已有状态时直接使用缓存渲染、不再每次点击同步 prop/get（详情页 5s 轮询
+  异步更新）；前端轮询加每设备 in-flight 去重，新的写入轮询会清掉旧的定时器。
+* 修复后（同一真实账号，源 Provider 实测）：空调 view 0.745 / 0.505s，状态 74 / 72 条；洗碗机 0.170s
+  20 条；饮水机 1.294s 17 条；空调同值写入 `set_property` 0.495s，回 code 0 且状态保持；`/api/states`
+  全量 2.201s（冷缓存，含 spec 装载），热单批 0.984s，11 台在线设备均有非空状态。
+* 新增 4 条状态读取策略/不阻塞 presence/缓存优先 view 的回归测试；全量 664 tests 在 CPython 3.12、真实 3.8.10 x64/x86
+  均通过。接口字段/旧测试不变，用户设备只做了同值写入（24℃ 写回 24℃，无可见变化）。
 
 ---
 

@@ -119,6 +119,9 @@ python -m mihome_pc serve        # 未登录时是演示数据
 * 0.8.0-rc.2 是插件化新地基的本地验收版：拆出 8 个内置能力插件与无业务依赖的内核，保留原全部功能，
   接入 11.10.703 的实测协议修正，并做了界面重做；旧 637 条测试不改，另增内核/路由/协议测试。详见
   [CHANGELOG.md](CHANGELOG.md) 与 [docs/06-插件化内核.md](docs/06-插件化内核.md)。
+  验收反馈的“进设备慢、空调状态空、控制不跟手”已定位修复：日常状态读取恢复 ds1 快缓存（ds2 仅保留
+  为显式探测），设备信息卡不再做 3 秒 TCP 探测，前端轮询限制单请求在途；见
+  [验收报告 §3.4](docs/07-0.8.0-rc.2-验收报告.md)。
 * 0.8.0-rc.1 是 0.8.0 的首个候选版本，汇总多家庭、常用设备快捷卡片与参数精确微调，供发布前验证。
 * 0.7.48 滑条支持精确微调：详情页和常用设备的滑条旁增加数值输入框与 ± 按钮，时间滑条改成时间输入。
 * 0.7.47 新增「常用设备」页并作为默认首页：星标即加入常用，页面集中显示常用设备的快捷操作卡片。
@@ -283,7 +286,7 @@ packaging/       三个平台产物 + 结构校验
 ## 开发
 
 ```powershell
-python -m unittest discover -s tests   # 660 用例，全部离线
+python -m unittest discover -s tests   # 664 用例，全部离线
 python -m ruff check .                 # 目标 py38；注意别显式给路径，会绕过 exclude
 python packaging\build_win.py --clean  # 出 Windows x64 产物
 python packaging\build_win32.py --clean  # 出 Windows x86 产物
