@@ -6,6 +6,7 @@
 
   var state = {
     devices: [],
+    favoriteDevices: [],
     rooms: [],
     home: "",
     homes: [],
@@ -14,6 +15,7 @@
     returnView: "common",
     quickActions: {},
     filterRoom: "",
+    commonHomeFilter: "",
     current: null,
     status: null,
     pollTimer: null,
@@ -203,6 +205,8 @@
     return api("/api/devices").then(function (payload) {
       if (seq !== state.devicesSeq) { return state.devices; }
       state.devices = payload.devices || [];
+      state.favoriteDevices = payload.favorite_devices
+        || state.devices.filter(function (device) { return !!device.pinned; });
       state.rooms = payload.rooms || [];
       state.home = payload.home || "";
       state.homes = payload.homes || [];
@@ -212,6 +216,9 @@
       state.devices.forEach(function (device) {
         // Cards appear as soon as the metadata is in; values arrive through
         // one batched /api/states request a moment later.
+        device._loading = !demo && !Object.keys(device.state || {}).length;
+      });
+      state.favoriteDevices.forEach(function (device) {
         device._loading = !demo && !Object.keys(device.state || {}).length;
       });
       applyQuickActions();
@@ -237,6 +244,15 @@
         }
         device._loading = false;
       });
+      state.favoriteDevices.forEach(function (device) {
+        var entry = states[device.did];
+        if (entry) {
+          device.state = entry.state || {};
+          device.state_seen = entry.state_seen || {};
+          device.last_seen = newestSeenStamp(device);
+        }
+        device._loading = false;
+      });
       paintHomeTiles();
     }).catch(function () {
       if (seq !== state.devicesSeq) { return; }
@@ -246,8 +262,11 @@
   }
 
   function applyQuickActions() {
-    state.devices.forEach(function (device) {
-      device.quick_actions = (state.quickActions || {})[device.did] || [];
+    var lists = [state.devices, state.favoriteDevices];
+    lists.forEach(function (list) {
+      (list || []).forEach(function (device) {
+        device.quick_actions = (state.quickActions || {})[device.did] || [];
+      });
     });
   }
 
@@ -431,9 +450,7 @@
   }
 
   function favoriteList() {
-    var list = state.devices.filter(function (device) {
-      return !!device.pinned;
-    });
+    var list = (state.favoriteDevices || []).slice();
     list.sort(function (a, b) {
       var ai = (a.favorite_order === null || a.favorite_order === undefined)
         ? 1000000 : a.favorite_order;
@@ -444,11 +461,42 @@
     return list;
   }
 
+  function favoriteHomeGroups() {
+    var groups = [];
+    var byId = {};
+    favoriteList().forEach(function (device) {
+      var id = String(device.home_id || "");
+      if (!Object.prototype.hasOwnProperty.call(byId, id)) {
+        byId[id] = { id: id, name: device.home_name || "未知家庭", count: 0 };
+        groups.push(byId[id]);
+      }
+      byId[id].count += 1;
+    });
+    var order = {};
+    (state.homes || []).forEach(function (home, i) {
+      order[String(home.id)] = i;
+    });
+    groups.sort(function (a, b) {
+      var ai = Object.prototype.hasOwnProperty.call(order, a.id)
+        ? order[a.id] : 1000000;
+      var bi = Object.prototype.hasOwnProperty.call(order, b.id)
+        ? order[b.id] : 1000000;
+      if (ai !== bi) { return ai - bi; }
+      return a.name.localeCompare(b.name);
+    });
+    return groups;
+  }
+
   function visibleCommonDevices() {
     var query = (state.query || "").trim().toLowerCase();
     return favoriteList().filter(function (device) {
+      if (state.commonHomeFilter
+          && String(device.home_id || "") !== state.commonHomeFilter) {
+        return false;
+      }
       if (!query) { return true; }
-      var haystack = [device.name, device.model, device.room, device.category]
+      var haystack = [device.name, device.model, device.room, device.category,
+                      device.home_name]
         .join(" ").toLowerCase();
       return haystack.indexOf(query) >= 0;
     });
@@ -461,6 +509,7 @@
     }
     var online = all.filter(function (device) { return device.online; }).length;
     return all.length + " \u53f0\u5e38\u7528\u8bbe\u5907 \u00b7 "
+      + favoriteHomeGroups().length + " \u4e2a\u5bb6\u5ead \u00b7 "
       + online + " \u53f0\u5728\u7ebf";
   }
 
@@ -483,13 +532,34 @@
     if ($("search-input")) {
       $("search-input").placeholder = "\u641c\u7d22\u5e38\u7528\u8bbe\u5907";
     }
+    var all = favoriteList();
+    var groups = favoriteHomeGroups();
+    if (state.commonHomeFilter && !groups.some(function (group) {
+      return group.id === state.commonHomeFilter;
+    })) {
+      state.commonHomeFilter = "";
+    }
     setPage("\u5e38\u7528\u8bbe\u5907", commonSubtitle());
     refreshCounters();
+
+    // 家庭筛选：收藏来自所有家庭，不随侧栏「当前家庭」变化。
+    var homeChips = $("common-home-chips");
+    if (homeChips) {
+      homeChips.innerHTML = "";
+      if (groups.length) {
+        homeChips.appendChild(commonHomeChip("", "\u5168\u90e8", all.length));
+        groups.forEach(function (group) {
+          homeChips.appendChild(commonHomeChip(group.id, group.name, group.count));
+        });
+        homeChips.hidden = false;
+      } else {
+        homeChips.hidden = true;
+      }
+    }
 
     var grid = $("common-grid");
     var empty = $("common-empty");
     grid.innerHTML = "";
-    var all = favoriteList();
     var shown = visibleCommonDevices();
     if (!shown.length) {
       empty.innerHTML = "";
@@ -501,6 +571,14 @@
         button.type = "button";
         button.addEventListener("click", goHome);
         empty.appendChild(button);
+      } else if (state.commonHomeFilter) {
+        var activeHome = groups.filter(function (group) {
+          return group.id === state.commonHomeFilter;
+        })[0];
+        empty.appendChild(document.createTextNode(
+          "\u300c" + ((activeHome && activeHome.name) || "\u6240\u9009\u5bb6\u5ead")
+          + "\u300d\u5bb6\u5ead\u91cc\u6ca1\u6709\u5339\u914d\u300c" + (state.query || "")
+          + "\u300d\u7684\u5e38\u7528\u8bbe\u5907"));
       } else {
         empty.appendChild(document.createTextNode(
           "\u6ca1\u6709\u5339\u914d\u300c" + (state.query || "")
@@ -511,6 +589,7 @@
     }
     empty.hidden = true;
     shown.forEach(function (device) {
+      device._showHome = true;
       var hasAction = (device.quick_actions || []).some(function (action) {
         return action.kind !== "status";
       });
@@ -578,6 +657,7 @@
       $("empty-hint").textContent = emptyDeviceHint();
     }
     shown.forEach(function (device) {
+      device._showHome = false;
       grid.appendChild(deviceTile(device));
     });
   }
@@ -712,9 +792,7 @@
     if (devices) { devices.textContent = state.devices.length; }
     var common = $("nav-common-count");
     if (common) {
-      common.textContent = state.devices.filter(function (device) {
-        return !!device.pinned;
-      }).length;
+      common.textContent = (state.favoriteDevices || []).length;
     }
   }
 
@@ -852,6 +930,7 @@
     stopPolling();
     state.current = null;
     state.devices = [];
+    state.favoriteDevices = [];
     state.rooms = [];
     state.home = "";
     state.homeId = "";
@@ -2104,6 +2183,21 @@
     return chip;
   }
 
+  function commonHomeChip(value, label, count) {
+    var chip = el("button", "room-chip"
+      + (String(state.commonHomeFilter || "") === String(value) ? " active" : ""));
+    chip.type = "button";
+    chip.appendChild(document.createTextNode(label));
+    if (count !== undefined && count !== null) {
+      chip.appendChild(el("span", "count", count));
+    }
+    chip.addEventListener("click", function () {
+      state.commonHomeFilter = String(value);
+      renderCommon();
+    });
+    return chip;
+  }
+
   function favoriteButton(device) {
     var star = el("button", "fav-star" + (device.pinned ? " on" : ""),
                   device.pinned ? "\u2605" : "\u2606");
@@ -2125,14 +2219,36 @@
         device.pinned = !!result.pinned;
         device.favorite_order = Object.prototype.hasOwnProperty.call(
           ranks, String(device.did)) ? ranks[String(device.did)] : null;
-        state.devices.forEach(function (item) {
-          if (String(item.did) === String(device.did)) {
-            item.pinned = !!result.pinned;
+        function markPinned(items) {
+          (items || []).forEach(function (item) {
+            if (String(item.did) === String(device.did)) {
+              item.pinned = !!result.pinned;
+            }
+            if (item.pinned) {
+              item.favorite_order = Object.prototype.hasOwnProperty.call(
+                ranks, String(item.did)) ? ranks[String(item.did)] : null;
+            }
+          });
+        }
+        markPinned(state.devices);
+        markPinned(state.favoriteDevices);
+        if (result.pinned) {
+          var already = (state.favoriteDevices || []).some(function (item) {
+            return String(item.did) === String(device.did);
+          });
+          if (!already) {
+            device.pinned = true;
+            state.favoriteDevices.push(device);
           }
-          if (item.pinned) {
-            item.favorite_order = Object.prototype.hasOwnProperty.call(
-              ranks, String(item.did)) ? ranks[String(item.did)] : null;
-          }
+        } else {
+          state.favoriteDevices = (state.favoriteDevices || []).filter(function (item) {
+            return String(item.did) !== String(device.did);
+          });
+        }
+        (state.favoriteDevices || []).forEach(function (item) {
+          item.pinned = true;
+          item.favorite_order = Object.prototype.hasOwnProperty.call(
+            ranks, String(item.did)) ? ranks[String(item.did)] : null;
         });
         refreshCounters();
         // Keep the currently visible list intact; a pin toggle does not need
@@ -2153,7 +2269,10 @@
   }
 
   function deviceSubText(device) {
-    var sub = device.room || device.category || "";
+    var place = device.room || device.category || "";
+    var sub = (device._showHome && device.home_name)
+      ? (place ? device.home_name + " \u00b7 " + place : device.home_name)
+      : place;
     if (device._loading) { return "\u6b63\u5728\u8bfb\u53d6\u2026"; }
     if (!device.online) {
       if (device.last_seen) {
@@ -2585,8 +2704,11 @@
 
   function renderDetail(view) {
     state.rowUpdaters = {};
-    $("detail-breadcrumb").textContent =
-      (view.room || "") + (view.room ? " · " : "") + (view.model || "");
+    var crumbs = [];
+    if (view.home_name) { crumbs.push(view.home_name); }
+    if (view.room) { crumbs.push(view.room); }
+    if (view.model) { crumbs.push(view.model); }
+    $("detail-breadcrumb").textContent = crumbs.join(" · ");
     $("device-name").textContent = view.name || view.model || view.did;
 
     var metaParts = [];
@@ -2775,7 +2897,8 @@
       row.appendChild(value);
       card.appendChild(row);
     });
-    if ((state.rooms || []).length) {
+    var sameHome = !info.home_id || info.home_id === state.homeId;
+    if ((state.rooms || []).length && sameHome) {
       var moveRow = el("div", "meta-row");
       moveRow.appendChild(el("span", "meta-key", "\u79fb\u5230"));
       var select = el("select", "meta-select");
@@ -2793,6 +2916,9 @@
       });
       moveRow.appendChild(select);
       card.appendChild(moveRow);
+    } else if (info.home_name && info.home_id && info.home_id !== state.homeId) {
+      card.appendChild(el("p", "hint",
+        "这台设备属于「" + info.home_name + "」家庭；要移动房间，请先在「家庭」页切换到该家庭。"));
     }
 
     var note = el("p", "hint",
@@ -3958,6 +4084,7 @@
         devicesError = error;
         showFailure("设备列表加载失败：", error);
         state.devices = [];
+        state.favoriteDevices = [];
         state.rooms = [];
         state.home = "";
         renderList();

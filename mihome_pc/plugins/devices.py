@@ -33,6 +33,10 @@ class DevicesPlugin(Plugin):
         homes = provider.homes()
         payload["homes"] = homes.get("homes") or []
         payload["home_id"] = homes.get("current") or ""
+        # All-home stars for the common page; ``devices`` above remains
+        # filtered to the selected home exactly as before.
+        getter = getattr(provider, "favorite_devices", None)
+        payload["favorite_devices"] = getter() if getter else []
         return payload
 
     def quick_actions(self, request):

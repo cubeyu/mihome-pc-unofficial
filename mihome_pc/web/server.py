@@ -129,6 +129,10 @@ class Provider:
             marked.append(item)
         return marked
 
+    def favorite_devices(self):
+        """All pinned devices across every home, with their home label."""
+        return []
+
     def quick_actions(self):
         """Per-device quick operation references; empty when unavailable."""
         return {"actions": {}}
@@ -650,6 +654,8 @@ class DemoProvider(Provider):
                   "\u53a8\u623f": ["demo-dishwasher", "demo-fryer",
                                     "demo-healthpot"],
                   "\u536b\u751f\u95f4": ["demo-washer"]}
+    DEMO_HOME_ID = "demo-home"
+    DEMO_HOME_NAME = "\u6f14\u793a\u5bb6\u5ead"
 
     def rooms(self):
         if self.empty:
@@ -672,9 +678,14 @@ class DemoProvider(Provider):
             payload["state"] = self._state_dict(did)
             payload["blocked"] = self._blocked(did)
             payload["room"] = self._room_of.get(did, "")
+            payload["home_id"] = self.DEMO_HOME_ID
+            payload["home_name"] = self.DEMO_HOME_NAME
             payload["last_seen"] = int(time.time()) if view.online else 0
             result.append(payload)
         return self._with_favorites(result)
+
+    def favorite_devices(self):
+        return [item for item in self.devices() if item.get("pinned")]
 
     def view(self, did):
         view = self._views.get(did)
@@ -684,6 +695,8 @@ class DemoProvider(Provider):
         payload["state"] = self._state_dict(did)
         payload["state_seen"] = self.state_seen(did)
         payload["blocked"] = self._blocked(did)
+        payload["home_id"] = self.DEMO_HOME_ID
+        payload["home_name"] = self.DEMO_HOME_NAME
         return payload
 
     def _state_dict(self, did):
@@ -893,6 +906,28 @@ class CloudProvider(Provider):
                     dids.add(str(value))
         return dids
 
+    def _home_membership_maps(self):
+        """did -> home label/id and room name, for every home in the account."""
+        home_by_did = {}
+        room_by_did = {}
+        for home in self._home_records():
+            info = {"home_id": str(home.get("id") or ""),
+                    "home_name": home.get("name") or ""}
+            for room in (home.get("roomlist") or []):
+                if not isinstance(room, dict):
+                    continue
+                room_name = room.get("name") or ""
+                for value in (room.get("dids") or []):
+                    if not value:
+                        continue
+                    did = str(value)
+                    home_by_did.setdefault(did, info)
+                    if room_name:
+                        room_by_did.setdefault(did, room_name)
+            for did in self._home_dids(home):
+                home_by_did.setdefault(did, info)
+        return home_by_did, room_by_did
+
     def _home_device_records(self):
         home = self._selected_home()
         if home is None:
@@ -900,6 +935,14 @@ class CloudProvider(Provider):
         allowed = self._home_dids(home)
         return [record for record in self._load_devices()
                 if str(record.get("did")) in allowed]
+
+    def _favorite_device_records(self):
+        """Pinned records from every home (a superset of the current home)."""
+        dids = {str(value) for value in (self.favorites().get("dids") or [])}
+        if not dids:
+            return []
+        return [record for record in self._load_devices()
+                if str(record.get("did")) in dids]
 
     def _invalidate_home_caches(self, homes=False):
         self._rooms = None
@@ -1490,17 +1533,23 @@ class CloudProvider(Provider):
         # render this field.  Keep the response shape but do not block on it.
         localip_value = record.get("localip") or ""
         presence = {"reachable": None, "ip": localip_value, "checked": False}
+        home_by_did, room_by_did = self._home_membership_maps()
+        membership = home_by_did.get(str(did)) or {}
         return {
             "did": str(did),
             "name": record.get("name") or "",
-            "room": self._room_of.get(str(did), ""),
+            "room": (room_by_did.get(str(did))
+                     or self._room_of.get(str(did), "")),
             "model": model,
             "urn": record.get("spec_type") or "",
             "online": bool(record.get("isOnline")),
             "localip": record.get("localip") or "",
             "mac": record.get("mac") or "",
             "token": (token[:6] + "\u2026" + "(%d hex)" % len(token)) if token else "",
-            "home": getattr(self, "_home_name", ""),
+            "home": (membership.get("home_name")
+                     or getattr(self, "_home_name", "")),
+            "home_id": membership.get("home_id") or "",
+            "home_name": membership.get("home_name") or "",
             "info": info,
             "plugin": {"texts": _plugin_text_count(model)},
             "last_report": max(seen.values()) if seen else 0,
@@ -2084,6 +2133,48 @@ class CloudProvider(Provider):
                                "error": "spec unavailable"})
         return self._with_favorites(result)
 
+    def favorite_devices(self):
+        """Pinned devices from every home, in local star order.
+
+        ``devices()`` stays current-home only.  This separate view powers the
+        common page so a star from another home is still visible and usable.
+        State is attached from the shared cache; ``refresh_states`` includes
+        all pinned records, so cross-home cards get values too.
+        """
+        dids = [str(value) for value in (self.favorites().get("dids") or [])]
+        if not dids:
+            return []
+        records = {str(record.get("did")): record
+                   for record in self._load_devices()}
+        home_by_did, room_by_did = self._home_membership_maps()
+        result = []
+        for order, did in enumerate(dids):
+            record = records.get(did)
+            if record is None:
+                continue
+            try:
+                payload = self.view(did, refresh=False)
+            except Exception:                      # noqa: BLE001 - one bad card
+                payload = {
+                    "did": did, "model": record.get("model"),
+                    "name": (record.get("name")
+                             or model_mod.display_model(record.get("model"))),
+                    "online": bool(record.get("isOnline")),
+                    "state": {}, "state_seen": {}, "last_seen": 0,
+                    "error": "spec unavailable",
+                }
+            else:
+                payload["last_seen"] = _newest_seen(payload.get("state_seen"))
+            info = home_by_did.get(did) or {}
+            payload["home_id"] = info.get("home_id") or ""
+            payload["home_name"] = info.get("home_name") or ""
+            payload["room"] = (room_by_did.get(did)
+                               or self._room_of.get(did, ""))
+            payload["pinned"] = True
+            payload["favorite_order"] = order
+            result.append(payload)
+        return result
+
     QUICK_CONFIG_TTL = 86400.0
 
     def _quick_config_path(self):
@@ -2140,7 +2231,18 @@ class CloudProvider(Provider):
         actions = {}
         if not entries:
             return {"actions": actions}
-        for device in self.devices():
+        devices = list(self.devices())
+        seen = {str(device.get("did") or "") for device in devices}
+        try:
+            favorite_devs = self.favorite_devices()
+        except Exception:                      # noqa: BLE001 - minimal test doubles
+            favorite_devs = []
+        for device in favorite_devs:
+            did = str(device.get("did") or "")
+            if did not in seen:
+                seen.add(did)
+                devices.append(device)
+        for device in devices:
             items = quick_mod.select_card_items(entries,
                                                 device.get("urn") or "")
             refs = quick_mod.build_actions(items, device)
@@ -2215,6 +2317,11 @@ class CloudProvider(Provider):
                     payload["mac"] = candidate.get("mac") or ""
                     payload["localip"] = candidate.get("localip") or ""
                     break
+        home_by_did, _room_by_did = self._home_membership_maps()
+        info = home_by_did.get(str(did))
+        if info:
+            payload["home_id"] = info["home_id"]
+            payload["home_name"] = info["home_name"]
         return payload
 
     def _blocked(self, did, model_name):
@@ -2272,7 +2379,7 @@ class CloudProvider(Provider):
     STATE_BATCH_ITEMS = 250
 
     def refresh_states(self):
-        """Refresh every device's values in one or a few batched prop/get calls.
+        """Refresh current-home devices plus pinned devices from other homes.
 
         ``/api/devices`` used to call refresh_state() once per device, which
         meant 12+ sequential cloud round trips (4-5s) before the grid could
@@ -2280,9 +2387,22 @@ class CloudProvider(Provider):
         request; measured with 14 devices it returned all 249 records in one
         round trip.  Chunk conservatively for larger accounts.
         """
+        records = {}
+        for record in self._home_device_records():
+            records.setdefault(str(record.get("did")), record)
+        # The common page aggregates favorites across homes, so their states
+        # must be refreshed too; otherwise an off-home favorite would render
+        # with an empty state forever on that page.
+        try:
+            favorite_records = self._favorite_device_records()
+        except Exception as exc:                # noqa: BLE001 - minimal test doubles
+            favorite_records = []
+            log_line("favorite state refresh skipped: %s" % (exc,))
+        for record in favorite_records:
+            records.setdefault(str(record.get("did")), record)
         dids = []
         items = []
-        for record in self._home_device_records():
+        for record in records.values():
             did = record.get("did")
             try:
                 view = self._ensure_view(did)
