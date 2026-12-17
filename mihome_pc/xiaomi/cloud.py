@@ -27,11 +27,12 @@ import time
 
 try:
     from urllib.request import Request, urlopen
-    from urllib.parse import urlencode
+    from urllib.parse import urlencode, urlsplit
     from urllib.error import HTTPError, URLError
 except ImportError:                       # pragma: no cover
     from urllib2 import Request, urlopen, HTTPError, URLError
     from urllib import urlencode
+    from urlparse import urlsplit
 
 from . import sign
 from .. import logs
@@ -45,8 +46,31 @@ _log = logs.get("cloud")
 # token, so `api.io.mi.com` stays the default and the other is kept only as a
 # recorded finding.
 BASE_IO = "https://api.io.mi.com/app"
+# Kept as the legacy default for already-stored xiaomiio sessions.
 BASE_CN = BASE_IO
 BASE_MIJIA_TECH = "https://api.mijia.tech/app"
+# 11.10.703: these exact request paths use the "core." host prefix.  Verified
+# statically in _m_j/da8.java:432-470 and proven usable on 2026-12-17 with the
+# authenticated CN mijia account (prop/get).
+CORE_ROUTE_PATHS = frozenset([
+    "/homeroom/addroom", "/v2/irdevice/controllers",
+    "/v2/plugin/get_support_models", "/v2/pincode/check_generic",
+    "/v2/irdevice/send_key", "/v2/plugin/get_config_info_new",
+    "/v2/home/device_list_page", "/v2/device/deviceinfo",
+    "/v2/home/get_union_order", "/v2/productconfig/single_pull",
+    "/homeroom/gethome", "/home/device_list_page", "/device/batchdevicedatas",
+    "/v2/blemesh/dev_belong", "/miotspec/prop/get", "/miotspec/prop/set",
+    "/miotspec/action", "/share/askbluetoothkey", "/smh/get_home_data_new",
+    "/v2/device/miss_get_vendor", "/v2/miotspec/action",
+    "/device/set_privacy_confirmation", "/smh/get_status",
+    "/v2/plugin/fetch_plugin", "/v2/irdevice/controller/key/click",
+    "/v2/home/local_device_list", "/v2/homeroom/gethome_merged",
+    "/device/get_privacy_confirmation", "/device/deviceinfo",
+    "/device/devicepass", "/plugin/get_config_info_new",
+    "/v2/irdevice/controller/keys", "/v2/home/home_device_list",
+    "/app/v2/plugin/get_protocol", "/v2/product/category_v2",
+    "/v2/homeroom/gethome",
+])
 BASE_SPEC = "https://miot-spec.org"
 
 # Region prefixes used for non-CN accounts (see ServerBean.OooOo in the APK).
@@ -97,12 +121,12 @@ class Session:
 
     FIELDS = ("user_id", "c_user_id", "service_token", "ssecurity",
               "device_id", "locale", "country_code", "timezone",
-              "timezone_id", "channel", "region")
+              "timezone_id", "channel", "region", "sid")
 
     def __init__(self, user_id="", c_user_id="", service_token="", ssecurity="",
                  device_id="", locale="zh_CN", country_code="CN",
                  timezone="GMT+08:00", timezone_id="Asia/Shanghai",
-                 channel="MI_APP_STORE", region="cn"):
+                 channel="MI_APP_STORE", region="cn", sid="xiaomiio"):
         self.user_id = user_id
         self.c_user_id = c_user_id
         self.service_token = service_token
@@ -114,6 +138,8 @@ class Session:
         self.timezone_id = timezone_id
         self.channel = channel
         self.region = region
+        # Empty/legacy values mean the rc.1 xiaomiio + api.io.mi.com flow.
+        self.sid = sid or "xiaomiio"
         # Clock skew in ms between us and the gateway; refreshed opportunistically.
         self.server_offset_ms = 0
 
@@ -170,10 +196,18 @@ class CloudClient:
     """Signed JSON RPC over the Mi Home gateway."""
 
     def __init__(self, session, base_url=None, timeout=DEFAULT_TIMEOUT,
-                 algorithm=sign.ALGORITHM_RC4, verify_tls=True,
+                 algorithm=None, verify_tls=True,
                  token_refresher=None):
         self.session = session
-        self.base_url = (base_url or REGION_HOSTS.get(session.region, BASE_CN)).rstrip("/")
+        if algorithm is None:
+            algorithm = (sign.ALGORITHM_AES
+                         if getattr(session, "sid", "") == "mijia"
+                         else sign.ALGORITHM_RC4)
+        if base_url is None:
+            base_url = (BASE_MIJIA_TECH
+                        if getattr(session, "sid", "") == "mijia"
+                        else REGION_HOSTS.get(session.region, BASE_CN))
+        self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.algorithm = algorithm
         self._ssl = None
@@ -189,6 +223,15 @@ class CloudClient:
     def _url(self, path):
         if path.startswith("http://") or path.startswith("https://"):
             return path
+        # 11.10.703 CN gateway: a subset of routes lives under core.api.mijia.tech.
+        # Only rewrite when the caller is using the actual CN production host;
+        # fake gateways and explicit test URLs must stay untouched.
+        try:
+            host = (urlsplit(self.base_url).hostname or "").lower()
+        except ValueError:
+            host = ""
+        if host == "api.mijia.tech" and path in CORE_ROUTE_PATHS:
+            return "https://core.api.mijia.tech/app" + path
         return self.base_url + path
 
     def _headers(self):

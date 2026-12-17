@@ -123,6 +123,7 @@ def _session_from_credentials(credentials):
         service_token=credentials.service_token,
         ssecurity=credentials.ssecurity,
         device_id=credentials.device_id,
+        sid=getattr(credentials, "sid", "") or auth.SID_MIHOME,
     )
 
 
@@ -154,7 +155,7 @@ def _load_session():
 # --------------------------------------------------------------------------
 
 def cmd_login(args):
-    login = auth.QrLogin(sid=auth.SID_MIHOME)
+    login = auth.QrLogin(sid=getattr(auth, "SID_CN", "mijia"))
     qr_url, lp_url, login_url = login.request_qr()
 
     target = os.path.join(tempfile.gettempdir(), "mihome-pc-qr.png")
@@ -189,7 +190,11 @@ def _print_connection_report(client):
     """Tell the user which base URL actually answered -- the key open question."""
     print("")
     print("网关连通性：")
-    for base in (cloud.BASE_CN, cloud.BASE_IO):
+    bases = []
+    for base in (client.base_url, cloud.BASE_MIJIA_TECH, cloud.BASE_IO):
+        if base and base not in bases:
+            bases.append(base)
+    for base in bases:
         probe = cloud.CloudClient(client.session, base_url=base)
         try:
             probe.homes()
@@ -669,7 +674,24 @@ def build_parser():
         "report", help="打包日志与环境信息（报 bug 用，不含凭据与设备 token）")
     report.add_argument("--out", default=None, help="输出 zip 路径（默认放数据目录）")
     report.set_defaults(func=cmd_report)
+    plugins_cmd = sub.add_parser("plugins", help="列出内置能力插件及其 HTTP 路由")
+    plugins_cmd.set_defaults(func=cmd_plugins)
     return parser
+
+
+def cmd_plugins(_args):
+    """Show the built-in plugin graph without starting the HTTP server."""
+    from .kernel import PluginRegistry
+    from .plugins import builtin_plugins
+    registry = PluginRegistry(builtin_plugins()).start()
+    try:
+        for item in registry.manifest():
+            print("%-10s %-8s %2d routes  %s" % (
+                item["id"], item["version"], len(item["routes"]), item["name"]))
+            print("           requires: %s" % (", ".join(item["requires"]) or "-"))
+    finally:
+        registry.shutdown()
+    return 0
 
 
 def cmd_report(args):

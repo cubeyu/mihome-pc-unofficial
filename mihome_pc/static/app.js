@@ -694,8 +694,13 @@
     if (sceneBtn) { sceneBtn.hidden = name !== "scenes"; }
     Array.prototype.forEach.call(document.querySelectorAll("[data-nav]"), function (item) {
       var active = item.getAttribute("data-nav") === name;
-      if (active) { item.classList.add("active"); }
-      else { item.classList.remove("active"); }
+      if (active) {
+        item.classList.add("active");
+        item.setAttribute("aria-current", "page");
+      } else {
+        item.classList.remove("active");
+        item.removeAttribute("aria-current");
+      }
     });
     // 搜索只对设备列表有意义
     var search = $("search-input");
@@ -1482,15 +1487,20 @@
       dropScene(draggedSceneId, scene.id);
     });
     var head = el("div", "scene-head");
-    var icon = el("img", "scene-icon");
-    icon.alt = "";
+    var sceneIcon = null;
     if (scene.icon) {
-      icon.src = scene.icon;
-      icon.onerror = function () { icon.style.visibility = "hidden"; };
+      sceneIcon = el("img", "scene-icon");
+      sceneIcon.alt = "";
+      sceneIcon.src = scene.icon;
+      sceneIcon.onerror = function () {
+        if (sceneIcon.parentNode) {
+          sceneIcon.parentNode.replaceChild(sceneGlyph(), sceneIcon);
+        }
+      };
     } else {
-      icon.style.visibility = "hidden";
+      sceneIcon = sceneGlyph();
     }
-    head.appendChild(icon);
+    head.appendChild(sceneIcon);
 
     var titles = el("div", "scene-title");
     var sceneName = el("div", "scene-name", scene.name);
@@ -2157,15 +2167,19 @@
 
   function tileHead(device) {
     var head = el("div", "tile-head");
-    var icon = el("img", "tile-icon");
-    icon.alt = "";
     if (device.icon) {
-      icon.src = device.icon;
-      icon.onerror = function () { icon.style.visibility = "hidden"; };
+      var iconImg = el("img", "tile-icon");
+      iconImg.alt = "";
+      iconImg.src = device.icon;
+      iconImg.onerror = function () {
+        if (iconImg.parentNode) {
+          iconImg.parentNode.replaceChild(tileGlyph(device), iconImg);
+        }
+      };
+      head.appendChild(iconImg);
     } else {
-      icon.style.visibility = "hidden";
+      head.appendChild(tileGlyph(device));
     }
-    head.appendChild(icon);
 
     var titles = el("div", "tile-title");
     var displayName = device.name || device.model || device.did;
@@ -2371,10 +2385,12 @@
       input.value = String(value === null || value === undefined ? srange[0] : value);
       input.disabled = locked;
       input.className = "quick-slider";
+      paintRange(input);
       var precision = buildPrecisionEditor(control, value, locked, function (raw) {
         quickSend(device, control, raw);
       }, false);
       input.addEventListener("input", function () {
+        paintRange(input);
         precision.setRaw(Number(input.value));
       });
       input.addEventListener("click", function (event) { event.stopPropagation(); });
@@ -2575,9 +2591,23 @@
     if (view.category) { metaParts.push(view.category); }
     $("device-meta").textContent = metaParts.join(" · ");
 
-    var icon = $("device-icon");
-    if (view.icon) { icon.src = view.icon; icon.hidden = false; }
-    else { icon.hidden = true; }
+    var iconImg = $("device-icon");
+    var iconFallback = $("device-icon-fallback");
+    function paintIconFallback() {
+      iconImg.hidden = true;
+      if (!iconFallback) { return; }
+      iconFallback.hidden = false;
+      iconFallback.innerHTML = "";
+      iconFallback.appendChild(icon(deviceGlyphName(view), 26));
+    }
+    if (view.icon) {
+      if (iconFallback) { iconFallback.hidden = true; }
+      iconImg.onerror = paintIconFallback;
+      iconImg.src = view.icon;
+      iconImg.hidden = false;
+    } else {
+      paintIconFallback();
+    }
 
     var online = $("device-online");
     online.textContent = view.online ? "在线" : "离线";
@@ -2861,7 +2891,26 @@
     plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
     chevron: '<path d="M9.5 5.5 16 12l-6.5 6.5" stroke-width="2.2"/>',
     input: '<path d="M4 7h11"/><path d="M4 12h7"/><path d="M4 17h11"/>' +
-           '<path d="M17 10l4 4-4 4" fill="none"/>'
+           '<path d="M17 10l4 4-4 4" fill="none"/>',
+    wind: '<path d="M3 8h10.5a3 3 0 1 0-2.8-4"/><path d="M3 12h15a3 3 0 1 1-2.8 4"/>' +
+          '<path d="M3 16h7"/>',
+    dish: '<rect x="4" y="3.5" width="16" height="17" rx="2.5"/><path d="M4 8h16"/>' +
+          '<circle cx="8" cy="12.5" r="1.3"/><path d="M12 12h4"/><path d="M12 16h4"/>',
+    flame: '<path d="M12 3.5c.8 3.3 4.8 4.6 4.8 9.3a4.8 4.8 0 0 1-9.6 0c0-2.1 1-3.6 2.2-4.8' +
+           '.2 1.5.9 2.4 1.6 2.9.1-2.5-.5-4.6 1-7.4z"/>',
+    cup: '<path d="M5 7h11v5.5a5.5 5.5 0 0 1-11 0z"/><path d="M16 8.5h1.6a2.5 2.5 0 0 1 0 5H16"/>' +
+         '<path d="M8 3.8v1.6"/><path d="M11.5 3.8v1.6"/>',
+    tv: '<rect x="3" y="5" width="18" height="12" rx="2.4"/><path d="M8 21h8"/>' +
+        '<path d="M12 17v4"/>',
+    washer: '<rect x="4" y="3.5" width="16" height="17" rx="2.5"/>' +
+            '<circle cx="12" cy="13.5" r="4.2"/><path d="M8 7.2h.01"/><path d="M11.3 7.2h.01"/>',
+    bulb: '<path d="M9.3 18h5.4"/><path d="M10 21h4"/>' +
+          '<path d="M12 3.2a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.1 1.1 2h5c0-.9.4-1.5 1.1-2' +
+          'A6 6 0 0 0 12 3.2z"/>',
+    device: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12h7"/>' +
+            '<path d="M12 8.5v7"/>',
+    sparkles: '<path d="M12 3.5l2 5.8 5.8 2-5.8 2-2 5.8-2-5.8-5.8-2 5.8-2z"/>' +
+              '<path d="M18.5 16.5v4"/><path d="M16.5 18.5h4"/>'
   };
 
   function icon(name, size) {
@@ -2877,6 +2926,34 @@
     svg.setAttribute("aria-hidden", "true");
     svg.innerHTML = ICONS[name] || "";
     return svg;
+  }
+
+  function deviceGlyphName(device) {
+    var cat = String((device && device.category) || "").toLowerCase();
+    if (cat.indexOf("air-condition") >= 0 || cat.indexOf("aircondition") >= 0) {
+      return "wind";
+    }
+    if (cat.indexOf("dishwash") >= 0) { return "dish"; }
+    if (cat.indexOf("fryer") >= 0 || cat.indexOf("oven") >= 0) { return "flame"; }
+    if (cat.indexOf("health") >= 0 || cat.indexOf("kettle") >= 0) { return "cup"; }
+    if (cat.indexOf("televis") >= 0 || cat === "tv") { return "tv"; }
+    if (cat.indexOf("washer") >= 0) { return "washer"; }
+    if (cat.indexOf("light") >= 0 || cat.indexOf("bulb") >= 0) { return "bulb"; }
+    return "device";
+  }
+
+  function glyphNode(className, glyphName, size) {
+    var node = el("span", className);
+    node.appendChild(icon(glyphName, size));
+    return node;
+  }
+
+  function tileGlyph(device) {
+    return glyphNode("tile-icon tile-icon-fallback", deviceGlyphName(device), 24);
+  }
+
+  function sceneGlyph() {
+    return glyphNode("scene-icon scene-icon-fallback", "sparkles", 20);
   }
 
   function remoteKey(view, role, className, iconName, text, size) {
@@ -3381,6 +3458,18 @@
     };
   }
 
+  function paintRange(input) {
+    var min = Number(input.min || 0);
+    var max = Number(input.max || 100);
+    var value = Number(input.value);
+    if (!isFinite(min)) { min = 0; }
+    if (!isFinite(max) || max === min) { return; }
+    if (!isFinite(value)) { value = min; }
+    var pct = ((value - min) / (max - min)) * 100;
+    pct = Math.max(0, Math.min(100, pct));
+    input.style.setProperty("--range-fill", pct + "%");
+  }
+
   function normalizeDisplay(spec, display) {
     // Number("") / Number("   ") 都是 0；清空输入不是提交最小值。
     if (display === null || display === undefined || String(display).trim() === "") {
@@ -3600,10 +3689,12 @@
       input.step = String(range[2] || 1);
       input.value = String(value === null || value === undefined ? range[0] : value);
       input.disabled = locked;
+      paintRange(input);
       var precision = buildPrecisionEditor(control, value, locked, function (raw) {
         sendSet(control, raw, view);
       }, true);
       input.addEventListener("input", function () {
+        paintRange(input);
         precision.setRaw(Number(input.value));
       });
       input.addEventListener("change", function () {

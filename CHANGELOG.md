@@ -5,6 +5,81 @@
 
 ---
 
+## 0.8.0-rc.2 — 2026-12-17
+
+地基级重构：**不新增原功能矩阵之外的能力，不删除任何原已实现能力，不推送远端**。  
+目标是把 rc.1 那套“一个超大 HTTP 大表 + 各模块直接连 Provider”的结构，换成一个可单独测试、
+可扩展、仍只依赖 Python 3.8 标准库的插件化内核；同时接入 11.10.703 的实测协议修正并重做观感。
+
+### 1. 插件化新地基
+
+* 新增 `mihome_pc/kernel/registry.py`：`Plugin` / `PluginContext` / `PluginRegistry` / `Request` /
+  `JsonResponse` / `RawResponse` / `ApiProblem`。支持依赖拓扑、重复 id/路由检测、缺失依赖和环检测、
+  逆序 teardown；内核没有任何米家业务逻辑或第三方依赖。
+* 全部 51 条原业务 API 从 `server.py` 的 if/elif 路由表移到 **8 个内置插件**：
+  `core`（meta/插件清单）、`account`（状态/扫码/退出）、`devices`（14 条）、`favorites`（2 条）、
+  `homes`（10 条）、`scenes`（10 条）、`timers`（3 条）、`messages`（5 条）。路由所有权/遗漏由
+  `tests/test_plugins.py` 锁定。
+* `server.py` 只管本地来源校验、静态文件、JSON/错误包装、请求日志；删除 377 行旧内联路由方法
+  （净减少约 400 行），`Provider` 类保留为兼容数据适配层，旧测试的导入/补丁缝不变。
+* 新增只读自省：`GET /api/plugins` 与 `python -m mihome_pc plugins` 列出同一份插件 manifest。
+  新功能只需在 `mihome_pc/plugins/` 实现插件并登记，不再往 HTTP 大表加分支。
+  说明与扩展步骤：[docs/06-插件化内核.md](docs/06-插件化内核.md)。
+
+### 2. 经 11.10.703 与自有 CN 账号实测确认的协议接入
+
+* 桌面新登录使用 **`sid=mijia`**；新的 `Credentials` 保存 sid，`CloudClient` 对 `mijia` 会话默认
+  **`https://api.mijia.tech/app` + AES-256-GCM**。rc.1 已保存的旧凭据没有 sid，自动按原
+  `xiaomiio` + `api.io.mi.com` + RC4 路径继续；旧测试中低层默认不变。CN 新登录实测链路已通过。
+* 新增 36 条 `core.` 子域路径路由（仅在真实 `api.mijia.tech` 生产基址且 `mijia` 会话下重写；假网关和
+  显式 URL 不重写）。旧 `api.io.mi.com` 回退仅适用于旧会话，不把同一个 `mijia` token 换主机会不会掉
+  身份当作“死主机”。
+* Provider 的 `refresh_state` / `refresh_states` 显式用 **`datasource=2`** 读取当前状态。实测：
+  BLE 灯离线时 datasource=2 返回 `-704042011`（APK 文案 Device is offline），旧 datasource=1 只返回缓存
+  code 0/true；上线后 datasource=2 返回真实值。低层 `CloudClient.props()` 默认仍 1，旧的显式调用/
+  测试不受影响。
+* `plugin.fetch_plugin_info` 使用 11.10.703 新请求字段：`latest_req.api_version=10120`、
+  `app_platform=Android`、`region=CN`；`backup_req.api_level=111`、`app_platform=phone`；先取
+  `latest_info` 再取 `backup_info`。实测同一盏灯的 `latest_info` 有 RN 插件而 backup 的 plugin_id=0，
+  不能只看旧分支。`fetch_action_config` 默认 CN 主机也改为 `api.mijia.tech`。
+* `appconfig` 仍用 `lang` 字段（实测 `language` 返回 -8 `no lang set`）。
+* `prop/set` 的 code 0/1 成功判定原本已正确；本轮实测确认设备写成功确实回 code 1，并保留了
+  “写后用 datasource=2 回读”的约束。
+
+未在线实测的分支（`rqe` 明文+HMAC、RC4 现网接受度、旧主机+`xiaomiio`、场景/定时写、插件下载执行、
+本地中枢/OTU/BLE）不凭静态推断强开；README 保留边界。
+
+### 3. 界面重做（无新依赖 / 无新功能）
+
+* 统一“晴空”设计变量：天蓝主色、云白/墨蓝层次、明暗主题对比度、字号层级
+  （28px 页标题 / 12px 分组标签）、间距与圆角；重做开关、自绘滑条填充、下拉、输入、按钮、焦点环、
+  状态卡、消息/场景/定时/账号弹窗与 toast。
+* 侧栏保留原导航轮廓但加了线性 SVG 图标、激活左指示条、计数胶囊、状态胶囊；设备与场景缺省图标有
+  统一 SVG 回退；toast 加 role/live 与 aria；主要弹窗加 dialog 语义；焦点可见与 reduced-motion。
+* 重做 1000/760/560/420/360 响应式：窄屏侧栏改两行顶栏＋横向导航，详情/场景网格不再被早期规则
+  挤坏；没有新框架、外部字体、CDN、构建链或图片请求；保留原全部 id/class/文案/JS 钩子。
+* 证据：`E:\DSH\ui-refresh-evidence\`（1440 宽亮/暗 12 页、390 宽 12 页、768/320 重点页；CDP 真视口
+  溢出/异常 0；改动前对照截图同目录）。真实账号登录二维码只在旧验证中测过，本轮 UI 回归为 Demo＋
+  “生成中”态，不把二维码渲染标成真实登录实测。
+
+### 4. 验证与兼容性
+
+* **原 637 条测试一条未改全部通过**；新增内核/路由所有权 10 条 + rc.2 协议 13 条 → 全量
+**660 tests OK (skipped=4)**。
+* 同一份 660 测试在 **真实 CPython 3.8.10 x86（32-bit）与 x64（64-bit）** 的内嵌解释器下各跑通过
+  （x64 52.5s / x86 52.8s，均为 OK, skipped=4）；`node --check app.js`、`git diff --check` 通过。
+  `ruff check .`（target py38）全通过。
+* 四件产物已重建并通过 `verify_deb.py` / `verify_distribution.py`；win32/win64 用自带真实 3.8.10 在
+  Win11 宿主上以隔离 Demo 冒烟：`/api/status` demo、`/api/devices` 6 台、`/api/meta` 0.8.0-rc.2、
+  `/` 可加载 app.js，全部 PASS。
+* **Win7 SP1 x86/x64 本轮未能重测**：当前机器非管理员、无可用 VMM/Hyper-V/WSL，历史 Win7 VM 与 ISO
+  不在；没有用不可信镜像替代。历史 0.7.36 Win7 Demo 结论仍有条件保留，rc.2 的 Win7 结论只能待
+  合法镜像/VM 到位后复核。Linux 产物通过结构检查，但本机无 Linux/WSL 可做运行时实测；纯标准库、
+  真 3.8.10 双架构全测与静态结构是本轮可给的最强证据。
+* 全部改动/测试/产物只留本地（分支 `rebuild/0.8.0-rc.2`，不 push、不发布）；待用户验收后再谈合并/发布。
+
+---
+
 ## 0.8.0-rc.1 — 2026-12-15
 
 0.8.0 的首个候选版本，汇总 0.7.46 之后的主要改动，供发布前验证。

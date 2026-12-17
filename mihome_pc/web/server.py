@@ -10,8 +10,10 @@ Design constraints that shaped this file:
   the UI can be developed and tested without an account; ``CloudProvider``
   talks to the real gateway.
 
-Routing is a tiny explicit table rather than a regex router -- easier to read
-and easy to unit test.
+Routing is intentionally not in this file anymore.  ``create_server`` builds a
+``PluginRegistry`` from the built-in capability plugins; the HTTP handler only
+checks local-origin policy, serves static files and dispatches one JSON route.
+The Provider classes remain here as the stable rc.1-compatible data adapter.
 """
 import ipaddress
 import json
@@ -798,6 +800,7 @@ class CloudProvider(Provider):
                 session.service_token = refreshed.service_token
                 if refreshed.ssecurity:
                     session.ssecurity = refreshed.ssecurity
+                session.sid = getattr(refreshed, "sid", "") or session.sid
             log_line("serviceToken renewed after expiry")
             return refreshed
 
@@ -2245,7 +2248,12 @@ class CloudProvider(Provider):
         items = view.poll_items()
         if not items:
             return {}
-        payload = self.client.props(items)
+        # datasource=2 asks the gateway for the current device state instead
+        # of a cached value.  Live 2026-12-17: while a BLE lamp was offline,
+        # datasource=1 returned cached code 0/value true, datasource=2 returned
+        # -704042011 ("Device is offline").  Older client doubles accept the
+        # keyword too, so this stays compatible with the rc.1 tests.
+        payload = self.client.props(items, datasource=2)
         self._apply_state_records(payload, default_did=did)
         return self._state_dict(did)
 
@@ -2276,7 +2284,7 @@ class CloudProvider(Provider):
         for start in range(0, len(items), self.STATE_BATCH_ITEMS):
             chunk = items[start:start + self.STATE_BATCH_ITEMS]
             try:
-                payload = self.client.props(chunk)
+                payload = self.client.props(chunk, datasource=2)
             except Exception as exc:               # noqa: BLE001
                 log_line("batch state refresh failed (%d items): %s: %s"
                          % (len(chunk), type(exc).__name__, exc), "warning")
@@ -2529,7 +2537,8 @@ def _session(credentials):
                          c_user_id=credentials.c_user_id,
                          service_token=credentials.service_token,
                          ssecurity=credentials.ssecurity,
-                         device_id=credentials.device_id)
+                         device_id=credentials.device_id,
+                         sid=getattr(credentials, "sid", "") or auth.SID_MIHOME)
 
 
 def _spec_cache_dir():
@@ -2596,7 +2605,7 @@ class LoginFlow:
 
     def _run(self, generation):
         try:
-            login = auth.QrLogin(qr_size=400)
+            login = _new_login()
             self._login = login
             qr_url, _lp, _lu = login.request_qr()
             self.qr_url = qr_url
@@ -2627,6 +2636,23 @@ class LoginFlow:
     def status(self):
         return {"state": self.state, "message": self.message,
                 "has_image": bool(self.qr_png)}
+
+
+def _new_login():
+    """Use the 11.10.703 CN sid while keeping old test doubles/signatures."""
+    import inspect
+    try:
+        parameters = inspect.signature(auth.QrLogin).parameters.values()
+        accepts_sid = any(p.name == "sid" or p.kind == inspect.Parameter.VAR_KEYWORD
+                          for p in parameters)
+    except (TypeError, ValueError):
+        accepts_sid = False
+    if accepts_sid:
+        return auth.QrLogin(qr_size=400, sid=getattr(auth, "SID_CN", "mijia"))
+    login = auth.QrLogin(qr_size=400)
+    with contextlib.suppress(Exception):
+        login.sid = getattr(auth, "SID_CN", "mijia")
+    return login
 
 
 def _fetch_image(login, url):
@@ -2943,119 +2969,46 @@ class _Handler(BaseHTTPRequestHandler):
                     level = "warning"
                 log_line("%s %s -> %s in %dms" % (method, target, status or "-", elapsed), level)
 
-    def _handle_get(self):                         # noqa: N802 - stdlib signature
-        if not self._request_allowed():
+    def _api_dispatch(self, method, path, query, body):
+        """Route one /api request through the configured plugin registry."""
+        from ..kernel import ApiProblem, JsonResponse, RawResponse, Request
+        route = self.server.plugins.route(method, path)
+        if route is None:
+            self._json({"error": "not found"}, 404)
             return
-        path = self.path.split("?")[0]
-        query = _parse_query(self.path)
         try:
-            if path == "/" or path == "/index.html":
-                self._static("index.html")
-            elif path.startswith("/static/"):
-                self._static(path[len("/static/"):])
-            elif path == "/api/status":
-                provider = self.provider
-                payload = provider.status()
-                # 「为什么是演示模式」要能一眼看出来：没登录 / 被换掉了 /
-                # 凭据文件坏了，三种情况的处置完全不同。
-                payload["provider"] = type(provider).__name__
-                payload["credentials"] = _credentials_stamp(self.credentials_path) is not None
-                if payload.get("demo") and payload["credentials"]:
-                    try:
-                        auth.load_credentials(self.credentials_path)
-                    except (OSError, ValueError, AttributeError) as exc:
-                        payload["credentials_error"] = (
-                            "凭据文件无法读取（%s），请重新扫码登录" % type(exc).__name__)
-                        log_line("status: credentials unreadable: %s" % (exc,))
-                payload["login"] = self.login_flow.status() if self.login_flow else None
-                self._json(payload)
-            elif path == "/api/homes":
-                self._json(self.provider.homes())
-            elif path == "/api/quick-actions":
-                self._json(self.provider.quick_actions())
-            elif path == "/api/devices":
-                payload = self.provider.rooms()
-                payload["devices"] = self.provider.devices()
-                homes = self.provider.homes()
-                payload["homes"] = homes.get("homes") or []
-                payload["home_id"] = homes.get("current") or ""
-                self._json(payload)
-            elif path == "/api/states":
-                refresh = getattr(self.provider, "refresh_states", None)
-                self._json({"states": refresh() if refresh else {}})
-            elif path == "/api/device":
-                did = query.get("did")
-                if not did:
-                    self._json({"error": "did required"}, 400)
-                    return
-                payload = self.provider.view(did)
-                payload["availability"] = self.provider.availability(did)
-                self._json(payload)
-            elif path == "/api/availability":
-                did = query.get("did")
-                self._json({"availability": self.provider.availability(did)})
-            elif path == "/api/presence":
-                self._json(self.provider.presence(query.get("did") or ""))
-            elif path == "/api/home-status":
-                self._json(self.provider.home_status())
-            elif path == "/api/device/info":
-                did = query.get("did")
-                if not did:
-                    self._json({"error": "did required"}, 400)
-                    return
-                self._json(self.provider.device_info(did))
-            elif path == "/api/favorites":
-                self._json(self.provider.favorites())
-            elif path == "/api/scene/icons":
-                self._json(self.provider.scene_icons())
-            elif path == "/api/members":
-                self._json(self.provider.members())
-            elif path == "/api/messages/unread":
-                self._json({"unread": self.provider.unread_count()})
-            elif path == "/api/messages/device":
-                did = query.get("did")
-                if not did:
-                    self._json({"error": "did required"}, 400)
-                    return
-                try:
-                    limit = int(query.get("limit") or 20)
-                except ValueError:
-                    limit = 20
-                self._json(self.provider.device_messages(did, limit=limit))
-            elif path == "/api/messages":
-                if query.get("refresh"):
-                    self._json(self.provider.refresh_messages())
-                else:
-                    self._json(self.provider.messages())
-            elif path == "/api/meta":
-                self._json(self.provider.meta())
-            elif path == "/api/scenes":
-                if query.get("refresh"):
-                    self._json(self.provider.refresh_scenes())
-                else:
-                    self._json(self.provider.scenes())
-            elif path == "/api/qr":
-                if self.login_flow is None:
-                    self._json({"error": "login not available"}, 400)
-                    return
-                self.login_flow.start()
-                self._json(self.login_flow.status())
-            elif path == "/api/qr/status":
-                self._json(self.login_flow.status() if self.login_flow else {"state": "idle"})
-            elif path == "/api/qr/image":
-                if self.login_flow is None or not self.login_flow.qr_png:
-                    self._json({"error": "no image"}, 404)
-                    return
-                self._send(200, self.login_flow.qr_png, "image/png")
+            result = route.handler(Request(self, method, path, query, body))
+            if isinstance(result, RawResponse):
+                self._send(result.status, result.body, result.content_type)
+            elif isinstance(result, JsonResponse):
+                self._json(result.payload, result.status)
             else:
-                self._json({"error": "not found"}, 404)
+                self._json(result)
+        except (BrokenPipeError, ConnectionResetError):
+            raise
+        except ApiProblem as exc:
+            self._json(exc.payload, exc.status)
         except KeyError as exc:
             self._json({"error": "not found: %s" % exc}, 404)
         except cloud.AuthError as exc:
             self._json({"error": str(exc), "auth": True}, 401)
         except Exception as exc:                   # noqa: BLE001
-            log_line("GET %s failed: %s: %s" % (path, type(exc).__name__, exc))
+            log_line("%s %s failed: %s: %s"
+                     % (method, path, type(exc).__name__, exc))
             self._json({"error": "%s: %s" % (type(exc).__name__, exc)}, 500)
+
+    def _handle_get(self):                         # noqa: N802 - stdlib signature
+        if not self._request_allowed():
+            return
+        path = self.path.split("?")[0]
+        if path == "/" or path == "/index.html":
+            self._static("index.html")
+        elif path.startswith("/static/"):
+            self._static(path[len("/static/"):])
+        elif path.startswith("/api/"):
+            self._api_dispatch("GET", path, _parse_query(self.path), {})
+        else:
+            self._json({"error": "not found"}, 404)
 
     def _handle_post(self):                        # noqa: N802 - stdlib signature
         if not self._request_allowed(write=True):
@@ -3065,247 +3018,11 @@ class _Handler(BaseHTTPRequestHandler):
         if body_error is not None:
             self._json({"error": body_error[1]}, body_error[0])
             return
-        try:
-            if path == "/api/logout":
-                self._json(self._logout())
-            elif path == "/api/set":
-                did = body.get("did")
-                siid = body.get("siid")
-                piid = body.get("piid")
-                if did is None or siid is None or piid is None:
-                    self._json({"error": "did/siid/piid required"}, 400)
-                    return
-                result = self.provider.set_property(did, int(siid), int(piid),
-                                                    body.get("value"))
-                self._json(result)
-            elif path == "/api/wol":
-                did = body.get("did")
-                if not did:
-                    self._json({"error": "did required"}, 400)
-                    return
-                self._json(self.provider.wake_lan(did))
-            elif path == "/api/wake-tv":
-                did = body.get("did")
-                if not did:
-                    self._json({"error": "did required"}, 400)
-                    return
-                self._json(self.provider.wake_tv(did))
-            elif path == "/api/action":
-                did = body.get("did")
-                siid = body.get("siid")
-                aiid = body.get("aiid")
-                if did is None or siid is None or aiid is None:
-                    self._json({"error": "did/siid/aiid required"}, 400)
-                    return
-                self._json(self.provider.run_action(did, int(siid), int(aiid),
-                                                  inputs=body.get("inputs")))
-            elif path == "/api/messages/read":
-                self._json(self.provider.mark_messages_read())
-            elif path == "/api/messages/delete":
-                msg_id = body.get("msg_id") or body.get("id")
-                if not msg_id:
-                    self._json({"error": "msg_id required"}, 400)
-                    return
-                self._json(self.provider.delete_message(str(msg_id)))
-            elif path == "/api/favorites/toggle":
-                did = body.get("did")
-                if not did:
-                    self._json({"error": "did required"}, 400)
-                    return
-                self._json(self.provider.toggle_favorite(str(did)))
-            elif path == "/api/scene/reorder":
-                ids = body.get("scene_ids") or body.get("ids")
-                if not isinstance(ids, list) or not ids:
-                    self._json({"error": "scene_ids required"}, 400)
-                    return
-                self._json(self.provider.reorder_scenes(ids))
-            elif path == "/api/scene/icon":
-                scene_id = body.get("scene_id") or body.get("id")
-                if not scene_id:
-                    self._json({"error": "scene_id required"}, 400)
-                    return
-                self._json(self.provider.set_scene_icon(
-                    str(scene_id), body.get("icon_url") or ""))
-            elif path == "/api/scene/move":
-                scene_id = body.get("scene_id") or body.get("id")
-                direction = body.get("direction")
-                if not scene_id or direction not in ("up", "down"):
-                    self._json({"error": "scene_id and direction(up|down) required"}, 400)
-                    return
-                self._json(self.provider.move_scene(str(scene_id), direction))
-            elif path == "/api/device/rename":
-                did = body.get("did")
-                name = body.get("name")
-                if not did or name is None:
-                    self._json({"error": "did/name required"}, 400)
-                    return
-                self._json(self.provider.rename_device(str(did), name))
-            elif path == "/api/home/select":
-                home_id = body.get("id") or body.get("home_id")
-                if not home_id:
-                    self._json({"error": "home id required"}, 400)
-                    return
-                self._json(self.provider.select_home(str(home_id)))
-            elif path == "/api/home/create":
-                name = body.get("name")
-                if name is None:
-                    self._json({"error": "name required"}, 400)
-                    return
-                self._json(self.provider.create_home(name))
-            elif path == "/api/home/delete":
-                home_id = body.get("id") or body.get("home_id")
-                if not home_id:
-                    self._json({"error": "home id required"}, 400)
-                    return
-                self._json(self.provider.delete_home(str(home_id)))
-            elif path == "/api/home/rename":
-                name = body.get("name")
-                if name is None:
-                    self._json({"error": "name required"}, 400)
-                    return
-                home_id = body.get("id") or body.get("home_id")
-                self._json(self.provider.rename_home(name, home_id=home_id))
-            elif path == "/api/room/add":
-                name = body.get("name")
-                if name is None:
-                    self._json({"error": "name required"}, 400)
-                    return
-                self._json(self.provider.add_room(name))
-            elif path == "/api/room/delete":
-                room_id = body.get("room_id") or body.get("id")
-                if not room_id:
-                    self._json({"error": "room_id required"}, 400)
-                    return
-                self._json(self.provider.delete_room(room_id))
-            elif path == "/api/room/move":
-                did = body.get("did")
-                room_id = body.get("room_id") or body.get("id")
-                if not did or not room_id:
-                    self._json({"error": "did/room_id required"}, 400)
-                    return
-                self._json(self.provider.move_device(str(did), room_id))
-            elif path == "/api/room/rename":
-                room_id = body.get("room_id") or body.get("id")
-                name = body.get("name")
-                if not room_id or name is None:
-                    self._json({"error": "room_id/name required"}, 400)
-                    return
-                self._json(self.provider.rename_room(room_id, name))
-            elif path == "/api/automation/clone":
-                scene_id = body.get("scene_id") or body.get("id")
-                name = body.get("name")
-                if not scene_id or not name:
-                    self._json({"error": "scene_id/name required"}, 400)
-                    return
-                specs, error = _parse_actions(body)
-                if error:
-                    self._json({"error": error}, 400)
-                    return
-                self._json(self.provider.clone_automation(
-                    str(scene_id), name, actions=specs or None))
-            elif path == "/api/scene/update":
-                scene_id = body.get("scene_id") or body.get("id")
-                if not scene_id:
-                    self._json({"error": "scene_id required"}, 400)
-                    return
-                specs, error = _parse_actions(body)
-                if error:
-                    self._json({"error": error}, 400)
-                    return
-                self._json(self.provider.update_scene(
-                    str(scene_id), name=body.get("name"),
-                    actions=specs or None, icon_url=body.get("icon_url")))
-            elif path == "/api/scene/create":
-                name = body.get("name")
-                specs, error = _parse_actions(body)
-                if not name:
-                    self._json({"error": "name required"}, 400)
-                    return
-                if error or not specs:
-                    self._json({"error": error or "did or actions required"}, 400)
-                    return
-                self._json(self.provider.create_scene(
-                    name, actions=specs, icon_url=body.get("icon_url")))
-            elif path == "/api/timer/create":
-                hour = body.get("hour")
-                minute = body.get("minute")
-                specs, error = _parse_actions(body)
-                if hour is None or minute is None:
-                    self._json({"error": "hour/minute required"}, 400)
-                    return
-                if error or not specs:
-                    self._json({"error": error or "did or actions required"}, 400)
-                    return
-                try:
-                    hour, minute = int(hour), int(minute)
-                except (TypeError, ValueError):
-                    self._json({"error": "hour/minute must be integers"}, 400)
-                    return
-                repeat = body.get("repeat") or "daily"
-                if repeat not in ("daily", "workday", "holiday", "weekly"):
-                    self._json({"error": "unknown repeat"}, 400)
-                    return
-                days = body.get("days") or []
-                if repeat == "weekly" and not days:
-                    self._json({"error": "days required for weekly"}, 400)
-                    return
-                name = body.get("name") or ""
-                self._json(self.provider.create_timer(
-                    None, hour, minute, name=name, actions=specs,
-                    repeat=repeat, days=days))
-            elif path == "/api/timer/update":
-                scene_id = body.get("scene_id") or body.get("id")
-                if not scene_id:
-                    self._json({"error": "scene_id required"}, 400)
-                    return
-                hour = body.get("hour")
-                minute = body.get("minute")
-                if hour is not None and minute is not None:
-                    try:
-                        hour, minute = int(hour), int(minute)
-                    except (TypeError, ValueError):
-                        self._json({"error": "hour/minute must be integers"}, 400)
-                        return
-                else:
-                    hour = minute = None
-                self._json(self.provider.update_timer(
-                    str(scene_id), name=body.get("name") or None,
-                    hour=hour, minute=minute))
-            elif path == "/api/timer/delete":
-                scene_id = body.get("scene_id") or body.get("id")
-                if not scene_id:
-                    self._json({"error": "scene_id required"}, 400)
-                    return
-                self._json(self.provider.delete_timer(str(scene_id)))
-            elif path == "/api/scene/status":
-                scene_id = body.get("scene_id") or body.get("id")
-                if not scene_id:
-                    self._json({"error": "scene_id required"}, 400)
-                    return
-                self._json(self.provider.set_scene_status(
-                    str(scene_id), bool(body.get("enable"))))
-            elif path == "/api/scene/run":
-                scene_id = body.get("scene_id") or body.get("id")
-                if not scene_id:
-                    self._json({"error": "scene_id required"}, 400)
-                    return
-                self._json(self.provider.run_scene(str(scene_id)))
-            elif path == "/api/refresh":
-                did = body.get("did")
-                refresh = getattr(self.provider, "refresh_state", None)
-                if refresh is None:
-                    self._json({"state": self.provider.view(did).get("state") or {}})
-                    return
-                self._json({"state": refresh(did)})
-            else:
-                self._json({"error": "not found"}, 404)
-        except KeyError as exc:
-            self._json({"error": "not found: %s" % exc}, 404)
-        except cloud.AuthError as exc:
-            self._json({"error": str(exc), "auth": True}, 401)
-        except Exception as exc:                   # noqa: BLE001
-            log_line("POST %s failed: %s: %s" % (path, type(exc).__name__, exc))
-            self._json({"error": "%s: %s" % (type(exc).__name__, exc)}, 500)
+        if not path.startswith("/api/"):
+            self._json({"error": "not found"}, 404)
+            return
+        self._api_dispatch("POST", path, {}, body)
+
 
 
 def _parse_query(path):
@@ -3320,6 +3037,12 @@ class AppServer(ThreadingHTTPServer):
 
     daemon_threads = True
     allow_reuse_address = True
+
+    def server_close(self):
+        plugins = getattr(self, "plugins", None)
+        if plugins is not None:
+            plugins.shutdown()
+        super().server_close()
 
 
 def create_server(provider=None, host="127.0.0.1", port=0, credentials_path=None,
@@ -3346,7 +3069,11 @@ def create_server(provider=None, host="127.0.0.1", port=0, credentials_path=None
         "login_flow": LoginFlow(credentials_path),
         "quiet": quiet,
     })
+    from ..kernel import PluginRegistry
+    from ..plugins import builtin_plugins
+    plugins = PluginRegistry(builtin_plugins()).start()
     server = AppServer((host, port), handler)
+    server.plugins = plugins
     return server
 
 

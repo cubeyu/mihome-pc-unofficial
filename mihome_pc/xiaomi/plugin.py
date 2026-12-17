@@ -6,13 +6,15 @@ duplicate check in ``mr2.java:194-208``: the request body is *nested*, and a fla
 
 Shape that works (verified 2026-11-20 against a real account):
 
-    POST /v2/plugin/fetch_plugin
+    POST /v2/plugin/fetch_plugin (11.10.703 static shape; verified live 2026-12-17
+    for one CN lamp where latest_info returned an RN plugin while legacy
+    backup_info returned plugin_id 0)
     {
       "is_car_mihome": false,
-      "latest_req": {"app_type": 10119, "app_platform": "android", "region": "cn",
+      "latest_req": {"api_version": 10120, "app_platform": "Android", "region": "CN",
                      "plugins": [{"model": "minij.washer.v5"}], "package_type": ""},
       "backup_req": {"plugins": [{"model": "minij.washer.v5"}],
-                     "api_level": 111, "app_platform": "android"}
+                     "api_level": 111, "app_platform": "phone"}
     }
 
 The server answers ``backup_info`` with ``plugin_id``, ``version``,
@@ -37,24 +39,25 @@ __all__ = [
     "PLUGIN_BUNDLES", "ensure", "sync_all",
 ]
 
-APP_TYPE = 10119          # e.l in DeviceRenderer.java:266
+APP_TYPE = 10119          # legacy name kept for callers; see API_VERSION below
+API_VERSION = 10120       # latest_req.api_version, checked from 11.10.703 smali
 API_LEVEL = 111           # DeviceRenderer.java:290
 CDN_HOSTS = ("iot-cdn0.io.mi.com", "iot-cdn1.io.mi.com")
 PLUGIN_BUNDLES = ("assets/index.android.bundle", "assets/main.bundle")
 
 
-def _request_body(model, platform="android", region="cn"):
+def _request_body(model, platform="Android", region="CN"):
     plugin = {"model": model}
     return {
         "is_car_mihome": False,
-        "latest_req": {"app_type": APP_TYPE, "app_platform": platform,
+        "latest_req": {"api_version": API_VERSION, "app_platform": platform,
                        "region": region, "plugins": [plugin], "package_type": ""},
         "backup_req": {"plugins": [plugin], "api_level": API_LEVEL,
-                       "app_platform": platform},
+                       "app_platform": "phone"},
     }
 
 
-def fetch_plugin_info(client, model, platform="android", region="cn"):
+def fetch_plugin_info(client, model, platform="Android", region="CN"):
     """``{"plugin_id", "version", "package_name", "download_url", ...}``.
 
     Returns ``None`` when the model has no plugin package at all.

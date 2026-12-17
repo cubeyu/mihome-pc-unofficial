@@ -12,9 +12,13 @@ Facts pinned from the APK (``com/xiaomi/accountsdk/account/XMPassport.java``):
   with the ``passToken`` cookie answers ``code == 0`` plus a ``location`` that
   hands out a fresh ``serviceToken``.
 
-``sid`` matters: ``api.mijia.tech`` / ``api.io.mi.com`` only accept a
-``serviceToken`` minted for ``sid=xiaomiio``.  A ``sid=mijia`` token goes to a
-third-party STS and is rejected with ``{"code":2,"message":"auth error"}``.
+``sid`` matters: API 11.10.703 uses ``mijia`` for a CN account and
+``api.mijia.tech``; the older PC used ``xiaomiio`` with ``api.io.mi.com``.
+Keep the lower-level default at ``xiaomiio`` for existing callers/tests;
+new desktop logins explicitly use :data:`SID_CN`.  On 2026-12-17 a CN
+``mijia`` token was accepted by ``api.mijia.tech`` and rejected by
+``api.io.mi.com`` (and then old PC's ``xiaomiio`` token/host path remains the
+compatibility route for already-stored credentials).
 """
 import contextlib
 import json
@@ -31,6 +35,7 @@ from urllib.request import HTTPCookieProcessor, Request, build_opener
 SAFE_PREFIX = "&&&START&&&"
 ACCOUNT_HOST = "https://account.xiaomi.com"
 SID_MIHOME = "xiaomiio"
+SID_CN = "mijia"
 
 DEFAULT_TIMEOUT = 20
 # The QR code image itself is served by Xiaomi, so no local QR encoder is needed.
@@ -57,16 +62,19 @@ class Credentials:
     """What we need to keep after a successful login."""
 
     __slots__ = ("user_id", "c_user_id", "service_token", "ssecurity",
-                 "pass_token", "device_id")
+                 "pass_token", "device_id", "sid")
 
     def __init__(self, user_id="", c_user_id="", service_token="", ssecurity="",
-                 pass_token="", device_id=""):
+                 pass_token="", device_id="", sid=SID_MIHOME):
         self.user_id = user_id
         self.c_user_id = c_user_id
         self.service_token = service_token
         self.ssecurity = ssecurity
         self.pass_token = pass_token
         self.device_id = device_id
+        # Old rc.1 credentials files did not have this key; they came from
+        # the legacy xiaomiio flow, so the default keeps them working.
+        self.sid = sid or SID_MIHOME
 
     def to_dict(self):
         return {name: getattr(self, name) for name in self.__slots__}
@@ -356,6 +364,7 @@ class QrLogin:
             ssecurity=ssecurity,
             pass_token=pass_token,
             device_id=self.device_id,
+            sid=self.sid,
         )
 
     # -- step 3: trade the login ticket for a serviceToken --------------
@@ -414,13 +423,15 @@ def _cookie_value(response, name):
     return None
 
 
-def refresh_service_token(credentials, transport=None, sid=SID_MIHOME,
+def refresh_service_token(credentials, transport=None, sid=None,
                           locale="zh_CN"):
     """Renew ``serviceToken`` from a stored ``passToken`` without scanning.
 
     Returns a new :class:`Credentials`, or raises :class:`NotAuthorized` when
     the passToken is no longer good.
     """
+    if sid is None:
+        sid = getattr(credentials, "sid", SID_MIHOME) or SID_MIHOME
     transport = transport or Transport()
     cookie_values = {
         "deviceId": credentials.device_id, "pass_o": "", "uLocale": locale,

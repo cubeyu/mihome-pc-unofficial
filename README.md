@@ -16,7 +16,8 @@
 Windows（Windows 7 SP1 起）与 Linux 上的米家设备控制端：**纯标准库 Python + 手写网页 UI**，
 不需要装任何第三方 Python 包，也不依赖 Electron。项目聚焦官方客户端未覆盖的 PC 使用场景。
 
-> 当前版本 **0.8.0-rc.1**。变更明细见 [CHANGELOG.md](CHANGELOG.md)，功能对照见
+> 当前版本 **0.8.0-rc.2**（本地验收版，尚未推送远端）。变更明细见 [CHANGELOG.md](CHANGELOG.md)，
+> 插件化内核见 [docs/06-插件化内核.md](docs/06-插件化内核.md)，功能对照见
 > [docs/04-功能对照.md](docs/04-功能对照.md)，逆向笔记在 [docs/reverse/](docs/reverse/)。
 
 ---
@@ -51,22 +52,26 @@ Windows（Windows 7 SP1 起）与 Linux 上的米家设备控制端：**纯标�
 |---|---|
 | ![场景](docs/images/scenes.png) | ![消息](docs/images/messages.png) |
 
+深色主题预览：[首页](docs/images/home-dark.png) · [设备详情](docs/images/device-dark.png)。
+
 ## 下载与安装
 
-**最新版从这里下载** —— [Releases · v0.8.0-rc.1](https://github.com/shallow-seek-nothing/mihome-pc-unofficial/releases/tag/v0.8.0-rc.1)
+**0.8.0-rc.2 为本地验收重建版，等用户验收后再推送**；本轮四件产物放在
+`E:\MiHome-PC\20-产物\版本\0.8.0-rc.2\`，源码改动只提交到本地分支。上一公开候选仍可从
+[Releases · v0.8.0-rc.1](https://github.com/shallow-seek-nothing/mihome-pc-unofficial/releases/tag/v0.8.0-rc.1) 获取。
 
 | 平台 | 文件 | 怎么用 |
 |---|---|---|
-| **Windows 64 位** | `pc-controller-0.8.0-rc.1-portable-win64.zip` | 解压后双击 `mihome.vbs`；目录里有 `使用须知.txt`，不需要装 Python |
-| **Windows 32 位** | `pc-controller-0.8.0-rc.1-portable-win32.zip` | 同样解压即用；Win7 前置条件见下方实测说明 |
+| **Windows 64 位** | `pc-controller-0.8.0-rc.2-portable-win64.zip` | 解压后双击 `mihome.vbs`；目录里有 `使用须知.txt`，不需要装 Python |
+| **Windows 32 位** | `pc-controller-0.8.0-rc.2-portable-win32.zip` | 同样解压即用；Win7 前置条件见下方实测说明 |
 | Windows（安装版） | 解压 zip 后运行 `install.ps1` | 装到 `%LOCALAPPDATA%\Programs\MiHomePC`，桌面自动放快捷方式；`-Quiet` 静默 |
-| **Debian / Ubuntu（deb）** | `pc-controller_0.8.0-rc.1_all.deb` | `sudo apt install ./pc-controller_0.8.0-rc.1_all.deb`，菜单里出现「PC 控制端 / PC Controller」 |
-| **其他 Linux（tarball）** | `pc-controller-0.8.0-rc.1-linux.tar.gz` | `tar xzf …` 后 `sh install.sh`（或 `--prefix ~/.local`），带 `.desktop` 与多尺寸图标 |
+| **Debian / Ubuntu（deb）** | `pc-controller_0.8.0-rc.2_all.deb` | `sudo apt install ./pc-controller_0.8.0-rc.2_all.deb`，菜单里出现「PC 控制端 / PC Controller」 |
+| **其他 Linux（tarball）** | `pc-controller-0.8.0-rc.2-linux.tar.gz` | `tar xzf …` 后 `sh install.sh`（或 `--prefix ~/.local`），带 `.desktop` 与多尺寸图标 |
 
 > **32 位支持**：当前版本继续支持 32 位 Windows，并提供独立 win32 便携包；后续更新会尽量延续
 > 32 位构建与基础兼容性验证。若运行环境或关键依赖变化影响支持范围，将在发布说明中明确注明。
 >
-> 绿色版内置 Python 3.8，在满足系统前置条件时**解压即用**；当前是 **0.8.0-rc.1 候选版本**，标记为预发布。
+> 绿色版内置 Python 3.8，在满足系统前置条件时**解压即用**；当前是 **0.8.0-rc.2 候选版本**，标记为预发布。
 >
 > **Win7 SP1 实测（0.7.36）**：x64／x86 均已在虚拟机中跑通 Demo。裸 Win7 SP1 需先安装
 > UCRT（KB2999226），并按系统安装要求重启；IE8 不支持，已验证 Firefox 115 ESR。
@@ -111,6 +116,9 @@ python -m mihome_pc serve        # 未登录时是演示数据
   不吊销 `passToken`，手机上的米家 App 不受影响；退出后立刻回到演示模式。
 * 0.7.36 及以前的**新装用户**扫码后仍停在演示模式（issue #1：进程只在启动时读一次凭据），
   那条「手动刷新一次」的土办法其实只有重启才起作用。0.7.37 已修，升级即可。
+* 0.8.0-rc.2 是插件化新地基的本地验收版：拆出 8 个内置能力插件与无业务依赖的内核，保留原全部功能，
+  接入 11.10.703 的实测协议修正，并做了界面重做；旧 637 条测试不改，另增内核/路由/协议测试。详见
+  [CHANGELOG.md](CHANGELOG.md) 与 [docs/06-插件化内核.md](docs/06-插件化内核.md)。
 * 0.8.0-rc.1 是 0.8.0 的首个候选版本，汇总多家庭、常用设备快捷卡片与参数精确微调，供发布前验证。
 * 0.7.48 滑条支持精确微调：详情页和常用设备的滑条旁增加数值输入框与 ± 按钮，时间滑条改成时间输入。
 * 0.7.47 新增「常用设备」页并作为默认首页：星标即加入常用，页面集中显示常用设备的快捷操作卡片。
@@ -258,21 +266,24 @@ python tools\make_card_layouts.py     # -> <数据目录>\catalog\card_layouts.j
 
 ```
 mihome_pc/
-  crypto/        RC4 + AES(CBC/GCM)              协议层
-  xiaomi/        sign / cloud / auth / spec / arsc  协议层（纯函数，可离线测）
+  kernel/        PluginRegistry + Request + 响应/错误契约（无业务依赖）
+  plugins/       8 个内置能力插件：core/account/devices/favorites/homes/scenes/timers/messages
+  crypto/        RC4 + AES(CBC/GCM)                    协议层
+  xiaomi/        sign / cloud / auth / spec / arsc    协议层（纯函数，可离线测）
   domain/        model（spec→控件）/ availability / scene / timer /
-                 automation / message / plugin_text   纯逻辑，无 IO
-  web/           server（http.server）+ static（手写 JS，无框架）
+                 automation / message / plugin_text     纯逻辑，无 IO
+  web/           server（仅 HTTP 门禁/静态/Provider 适配）+ static（手写 JS，无框架）
   tray*.py       Windows 托盘（PowerShell 优先，ctypes 兜底）
-  packaging/     三个平台产物 + 结构校验
+packaging/       三个平台产物 + 结构校验
 ```
 
-界面完全由 spec 驱动：新增一台设备不需要写任何 UI 代码。
+所有 51 条业务 API 由插件注册，内核只解析依赖顺序和路由；`GET /api/plugins` 或
+`python -m mihome_pc plugins` 可查看插件图。界面仍完全由 spec 驱动：新增一台设备不需要写任何 UI 代码。
 
 ## 开发
 
 ```powershell
-python -m unittest discover -s tests   # 400+ 用例，全部离线
+python -m unittest discover -s tests   # 660 用例，全部离线
 python -m ruff check .                 # 目标 py38；注意别显式给路径，会绕过 exclude
 python packaging\build_win.py --clean  # 出 Windows x64 产物
 python packaging\build_win32.py --clean  # 出 Windows x86 产物
@@ -291,6 +302,8 @@ python packaging\check_release.py      # 发版前一致性检查（版本/产�
 * [docs/阶段总结.md](docs/阶段总结.md) —— **逐条对照目标要求**：做到了什么、证据在哪、还剩什么
 * [docs/03-现状与待办.md](docs/03-现状与待办.md) —— 当前状态与下一步
 * [docs/04-功能对照.md](docs/04-功能对照.md) —— 对照米家 App 的功能矩阵
+* [docs/06-插件化内核.md](docs/06-插件化内核.md) —— 0.8.0-rc.2 的插件契约、内置插件与重构边界
+* [docs/07-0.8.0-rc.2-验收报告.md](docs/07-0.8.0-rc.2-验收报告.md) —— 本轮验收证据、兼容性结果与本地验收步骤
 * [docs/win7-sp1-compatibility.md](docs/win7-sp1-compatibility.md) —— Win7 SP1 x64／x86 实测结论、前置条件与未验证边界
 * [docs/reverse/](docs/reverse/) —— 协议、spec、插件、局域网四层逆向笔记
 * [packaging/README.md](packaging/README.md) —— 三个平台的打包细节与坑

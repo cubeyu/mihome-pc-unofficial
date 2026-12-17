@@ -15,7 +15,7 @@ CARD_CONFIG_LANG = "en"
 
 
 def _root(base_url):
-    root = str(base_url or "https://api.io.mi.com/app").rstrip("/")
+    root = str(base_url or "https://api.mijia.tech/app").rstrip("/")
     if root.endswith("/app"):
         root = root[:-4]
     return root

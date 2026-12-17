@@ -35,7 +35,7 @@
         <span id="home-name">—</span>
       </div>
     </div>
-    <nav class="side-nav" id="side-nav">
+    <nav class="side-nav" id="side-nav" aria-label="主导航">
       <button class="nav-item active" type="button" data-nav="common">
         <span class="nav-dot"></span>常用设备
         <span class="nav-count" id="nav-common-count">0</span>
@@ -92,7 +92,7 @@
         <p id="page-sub" class="meta">—</p>
       </div>
       <div class="page-tools">
-        <input id="search-input" class="search" type="search" placeholder="搜索设备 / 房间" autocomplete="off">
+        <input id="search-input" class="search" type="search" placeholder="搜索设备 / 房间" aria-label="搜索设备或房间" autocomplete="off">
         <button id="status-btn" class="status-btn" type="button" hidden>
           <span class="status-dot"></span>
           <span id="status-btn-text">0</span>
@@ -153,6 +153,7 @@
           </label>
         </div>
         <div class="device-head">
+          <span id="device-icon-fallback" class="device-icon device-icon-fallback" aria-hidden="true" hidden></span>
           <img id="device-icon" class="device-icon" alt="" hidden>
           <div class="device-head-text">
             <h1 id="device-name">—</h1>
@@ -170,24 +171,24 @@
   </main>
 </div>
 
-<div id="status-modal" class="modal" hidden>
+<div id="status-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="status-title" hidden>
   <div class="modal-box status-box">
-    <h3>设备状态</h3>
+    <h3 id="status-title">设备状态</h3>
     <p class="meta" id="status-sub">—</p>
     <div id="status-body" class="status-body"></div>
     <button id="close-status" class="ghost">关闭</button>
   </div>
 </div>
 
-<div id="account-modal" class="modal" hidden>
+<div id="account-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="account-title" hidden>
   <div class="modal-box">
-    <h3>账号与同步</h3>
+    <h3 id="account-title">账号与同步</h3>
     <div id="account-body" class="status-body"></div>
     <button id="close-account" class="ghost">关闭</button>
   </div>
 </div>
 
-<div id="timer-modal" class="modal" hidden>
+<div id="timer-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="timer-title" hidden>
   <div class="modal-box timer-box">
     <h3 id="timer-title">新建定时</h3>
     <label class="field"><span>设备</span><select id="timer-device"></select></label>
@@ -220,7 +221,7 @@
   </div>
 </div>
 
-<div id="login-modal" class="modal" hidden>
+<div id="login-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="login-title" hidden>
   <div class="modal-box">
     <h3 id="login-title">扫码登录</h3>
     <p id="login-subtitle" class="meta">用米家 App 扫描二维码</p>
@@ -235,7 +236,7 @@
   </div>
 </div>
 
-<div id="error-modal" class="modal" hidden>
+<div id="error-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="error-title" hidden>
   <div class="modal-box error-box">
     <h3 id="error-title">操作失败</h3>
     <p id="error-message" class="error-message"></p>
@@ -248,7 +249,7 @@
   </div>
 </div>
 
-<div id="home-edit-modal" class="modal" hidden>
+<div id="home-edit-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="home-edit-title" hidden>
   <div class="modal-box home-edit-box">
     <h3 id="home-edit-title">新建家庭</h3>
     <label class="field"><span>名称</span><input id="home-edit-input" type="text" maxlength="41" autocomplete="off" placeholder="例如：父母家"></label>
@@ -260,7 +261,7 @@
   </div>
 </div>
 
-<div id="toast" class="toast" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="/static/app.js"></script>
 </body>
