@@ -38,7 +38,17 @@ SKIP_FILES = {
 # Obviously fake fixtures: the doc-example MAC and AEStest vectors.
 FAKE_VALUES = {"AA:BB:CC:DD:EE:FF", "aa:bb:cc:dd:ee:ff",
                "1700000000", "noreply@example.invalid",
-               "git@github.com"}
+               "git@github.com",
+               # Public GitHub release metadata committed for verification:
+               # these are hashes, not credentials.
+               "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+               "b7d5f75e5ed12ab3a02632465fa1173640df17c8",
+               "19f355cf9c9e9b0450d65192c0c926f916027e76",
+               "661d807ac76321fe211d6c33d1ecfa0e74f29b8c20192bd13cdf61d6e2ef9ec8",
+               "fcaf9d87da884a42fdcb71600ee6c4a54e9ec4670ede876a237c710d607a7df2",
+               "6ee9dc144d8b7c9c858f926ffa64831b9a4054ad01c3c89f3f6322562fe2d9f0",
+               "1e4758004c7e59644aaaff6b9f91bb75bb33c023bf53fd5fadbc39b344ac9a04",
+               "shallow-seek-nothing@users.noreply.github.com"}
 
 
 def iter_files(root):
